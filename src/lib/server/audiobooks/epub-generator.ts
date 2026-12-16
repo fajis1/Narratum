@@ -449,7 +449,7 @@ export async function compileDocumentToEpub(options: GenerateEpubOptions): Promi
     }
   }
 
-  // 3. Extract Footnotes & Lists from PP-DocLayout-V3 analysis if available
+  // 3. Extract Footnotes & Lists from PP-DocLayout-V4 analysis if available
   try {
     const parsedArtifact = await readCurrentParsedPdfArtifact({ documentId: bookId, namespace });
     if (parsedArtifact?.parsed?.pages) {

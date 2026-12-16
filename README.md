@@ -18,7 +18,7 @@ Narratum is an open-source, self-host-friendly text-to-speech document reader bu
 
 ## ✨ Highlights
 
-- 🧱 **Layout-aware PDF parsing** with PP-DocLayoutV3 (ONNX) — structured block detection, cross-page stitching, and geometry-based highlighting for precise read-along sync.
+- 🧱 **Layout-aware PDF parsing** with PP-DocLayoutV4 (ONNX) — structured block detection, cross-page stitching, and geometry-based highlighting for precise read-along sync.
 - ⏱️ **Word-by-word highlighting** via ONNX Whisper alignment through the compute worker control plane (NATS JetStream-backed).
 - ⚡ **Segment-based read-along** for EPUB, PDF, TXT, MD, and DOCX — sentence-aware TTS with cached audio segments, background preloading, and resumable playback.
 - 🎯 **Multi-provider TTS** — self-hosted OpenAI-compatible servers (Kokoro-FastAPI, KittenTTS-FastAPI, Orpheus-FastAPI) or cloud APIs (OpenAI, Replicate, DeepInfra).
