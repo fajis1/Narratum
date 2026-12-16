@@ -49,4 +49,52 @@ describe('mergeTextWithRegions', () => {
     expect(merged).toHaveLength(1);
     expect(merged[0].text).toBe('It’s funny,');
   });
+
+  test('orders blocks by V4 region.readingOrder ahead of scrambled PDF stream order', () => {
+    const regions = [
+      {
+        bbox: [220, 20, 400, 120] as [number, number, number, number],
+        label: 'text' as const,
+        readingOrder: 1,
+      },
+      {
+        bbox: [20, 20, 200, 120] as [number, number, number, number],
+        label: 'text' as const,
+        readingOrder: 0,
+      },
+    ];
+
+    // PDF stream emits right-column text first, then left-column text
+    const textItems = [
+      { text: 'Right column', x: 230, y: 40, width: 80, height: 12 },
+      { text: 'Left column', x: 30, y: 40, width: 80, height: 12 },
+    ];
+
+    const merged = mergeTextWithRegions(regions, textItems);
+    expect(merged.map((m) => m.text)).toEqual(['Left column', 'Right column']);
+  });
+
+  test('uses region.quad when present to exclude items in axis-aligned bbox corners outside the quad', () => {
+    const regions = [
+      {
+        bbox: [0, 0, 100, 100] as [number, number, number, number],
+        quad: [
+          [50, 0],
+          [100, 50],
+          [50, 100],
+          [0, 50],
+        ] as [[number, number], [number, number], [number, number], [number, number]],
+        label: 'text' as const,
+      },
+    ];
+
+    const textItems = [
+      { text: 'inside', x: 45, y: 45, width: 10, height: 10 },
+      { text: 'corner', x: 2, y: 2, width: 10, height: 10 },
+    ];
+
+    const merged = mergeTextWithRegions(regions, textItems);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].text).toBe('inside');
+  });
 });

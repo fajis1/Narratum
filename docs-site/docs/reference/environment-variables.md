@@ -51,7 +51,7 @@ Runtime site features are seeded with `RUNTIME_SEED_JSON` / `RUNTIME_SEED_JSON_P
 | `COMPUTE_JOB_CONCURRENCY` | Compute | `1` | Shared compute concurrency cap |
 | `COMPUTE_AVAILABLE_CORES` | Compute | Auto-detected | Override physical CPU core limit for ONNX threading |
 | `COMPUTE_ONNX_EXECUTION_PROVIDER` | Compute | `cpu` | Default ONNX provider: `cpu`, required `cuda`, or `auto` with optional fallback |
-| `PDF_LAYOUT_ONNX_EXECUTION_PROVIDER` | Compute | inherited | Override the ONNX provider for PP-DocLayoutV3 |
+| `PDF_LAYOUT_ONNX_EXECUTION_PROVIDER` | Compute | inherited | Override the ONNX provider for PP-DocLayoutV4 |
 | `WHISPER_ONNX_EXECUTION_PROVIDER` | Compute | inherited | Override the ONNX provider for Whisper alignment |
 | `COMPUTE_CUDA_DEVICE_ID` | Compute | `0` | NVIDIA device index visible inside the compute worker |
 | `COMPUTE_CUDA_ALLOW_CPU_FALLBACK` | Compute | `true` | In `auto` mode, retry session creation on CPU when CUDA initialization fails; ignored by required `cuda` mode |
@@ -67,7 +67,7 @@ Runtime site features are seeded with `RUNTIME_SEED_JSON` / `RUNTIME_SEED_JSON_P
 | `COMPUTE_PDF_JOB_ATTEMPTS` | Compute | `1` | Max JetStream deliveries for PDF layout jobs |
 | `COMPUTE_OP_STALE_MS` | Compute | `max(30m, 4x max compute timeout)` | Shared stale window for compute op replacement |
 | `WHISPER_MODEL_BASE_URL` | Compute model source | onnx-community default | Override Whisper ONNX model base URL |
-| `PDF_LAYOUT_MODEL_BASE_URL` | Compute model source | pinned PP-DocLayoutV3 revision | Override PDF layout ONNX model base URL |
+| `PDF_LAYOUT_MODEL_BASE_URL` | Compute model source | pinned PP-DocLayoutV4 revision | Override PDF layout ONNX model base URL |
 | `COMPUTE_WORKER_URL` | External compute mode | unset | Set only for standalone external worker mode |
 | `COMPUTE_WORKER_TOKEN` | External compute mode | unset | Required for standalone external worker auth |
 | `FFMPEG_BIN` | Audio runtime | auto-detected (`ffmpeg-static`) | Override ffmpeg binary path |

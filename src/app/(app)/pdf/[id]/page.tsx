@@ -354,7 +354,7 @@ export default function PDFViewerPage() {
                   </div>
                   <div className="inline-flex items-center gap-1.5 rounded-md border border-accent-line bg-accent-wash px-2 py-1">
                     <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-                    <span className="text-[10px] font-semibold tracking-tight text-accent-strong">PP-DocLayout-V3</span>
+                    <span className="text-[10px] font-semibold tracking-tight text-accent-strong">PP-DocLayout-V4</span>
                   </div>
                 </div>
 
@@ -397,7 +397,7 @@ export default function PDFViewerPage() {
                     <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m-6-8h6M5 4h14a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1z" />
                   </svg>
                   <p className="text-[10px] leading-snug text-faint">
-                    Classifying footnotes, titles, tables, figures, formulas, &amp; more with <span className="font-semibold text-soft">PP-DocLayout-V3</span>.
+                    Classifying footnotes, titles, tables, figures, formulas, &amp; more with <span className="font-semibold text-soft">PP-DocLayout-V4</span>.
                   </p>
                 </div>
 
