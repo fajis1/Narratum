@@ -20,7 +20,7 @@ concurrency:
 jobs:
   e2e-testing:
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       USE_EMBEDDED_WEED_MINI: true
       ENABLE_TEST_NAMESPACE: true
