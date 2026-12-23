@@ -234,7 +234,7 @@ export default async function LandingPage() {
               <h3>Native EPUB and PDF, kept intact</h3>
               <p>
                 Your file renders in a built-in EPUB and PDF reader, never
-                flattened to plain text. Layout-aware parsing (PP-DocLayoutV3,
+                flattened to plain text. Layout-aware parsing (PP-DocLayoutV4,
                 ONNX) maps the structure underneath, so read-along highlighting
                 follows the true reading order, even in dense, multi-column
                 PDFs.

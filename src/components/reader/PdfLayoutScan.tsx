@@ -4,13 +4,13 @@ import { useEffect, useState } from 'react';
 import styles from './PdfLayoutScan.module.css';
 
 /**
- * PdfLayoutScan — ambient visualization of PP-DocLayout-V3 at work.
+ * PdfLayoutScan — ambient visualization of PP-DocLayout-V4 at work.
  *
  * A miniature document page sits directly on the loader's dotted background
  * while a scan beam sweeps across it. One layout region is "detected" at a time
  * — a box rendered with one
  * of a few simple shapes — while a readout chip above the page names its class.
- * It cycles through the complete set of region classes PP-DocLayout-V3 emits
+ * It cycles through the complete set of region classes PP-DocLayout-V4 emits
  * (see PARSED_PDF_BLOCK_KINDS in types/parsed-pdf). Purely decorative; honours
  * prefers-reduced-motion by freezing on a single region. Styles live in the
  * adjacent CSS module so they stay out of the global stylesheet.
@@ -38,7 +38,7 @@ const SHAPE_SIZE: Record<BlockShape, { width: number; height: number }> = {
   table: { width: 88, height: 64 },
 };
 
-// Every PP-DocLayout-V3 class, in document-flow order, mapped to a simple shape.
+// Every PP-DocLayout-V4 class, in document-flow order, mapped to a simple shape.
 const SCAN_BLOCKS: ScanBlock[] = [
   { label: 'Header', shape: 'small' },
   { label: 'Doc title', shape: 'heading' },

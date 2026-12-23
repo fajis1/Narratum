@@ -354,7 +354,7 @@ async function resetAudiobookIfPresent(page: Page, bookId?: string) {
 test('exports full MP3 audiobook for PDF using mocked 10s TTS sample', async ({ page }, testInfo) => {
   // If the ONNX model does not exist, the Python worker has to download it (~130MB).
   // Wait up to 480 seconds to avoid timing out on the first run.
-  if (!fs.existsSync(path.join(process.cwd(), 'docstore', 'model', 'PP-DocLayoutV3.onnx'))) {
+  if (!fs.existsSync(path.join(process.cwd(), 'docstore', 'model', 'PP-DocLayoutV4.onnx'))) {
     test.setTimeout(480_000);
   } else {
     test.setTimeout(180_000);
