@@ -17,10 +17,12 @@ import { errorToLog, serverLogger } from '@/lib/server/logger';
 import type { BaseDocument } from '@/types/documents';
 
 const MAX_IMPORT_PDF_BYTES = 500 * 1024 * 1024;
-const MAX_SEARCH_HYDRATE_ITEMS = 30;
-const SEARCH_HYDRATE_CONCURRENCY = 6;
-const DEFAULT_BOOK_LIMIT = 150;
-const MAX_BOOK_LIMIT = 250;
+const BATCH_GET_CHUNK_SIZE = 150;
+const BATCH_GET_CONCURRENCY = 4;
+const FALLBACK_ITEM_HYDRATE_MAX = 30;
+const FALLBACK_ITEM_HYDRATE_CONCURRENCY = 6;
+const DEFAULT_BOOK_LIMIT = 1500;
+const MAX_BOOK_LIMIT = 2000;
 
 export class AudiobookshelfImportError extends Error {
   readonly status: number;
@@ -267,37 +269,119 @@ async function fetchRawItem(url: string, token: string, itemId: string): Promise
   return asRecord(await response.json());
 }
 
-async function hydrateSearchItems(
+async function hydrateItemsWithLibraryFiles(
   url: string,
   token: string,
   rawItems: JsonRecord[],
 ): Promise<JsonRecord[]> {
   const hydrated = [...rawItems];
-  const indicesToFetch: number[] = [];
+  const indexById = new Map<string, number[]>();
+  const idsToFetch: string[] = [];
 
-  for (let i = 0; i < rawItems.length && indicesToFetch.length < MAX_SEARCH_HYDRATE_ITEMS; i += 1) {
+  for (let i = 0; i < rawItems.length; i += 1) {
     const item = rawItems[i];
-    if (!Array.isArray(item.libraryFiles) && typeof item.id === 'string' && item.id.trim()) {
-      indicesToFetch.push(i);
+    if (Array.isArray(item.libraryFiles)) continue;
+    const itemId = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!itemId) continue;
+    const existing = indexById.get(itemId);
+    if (existing) {
+      existing.push(i);
+    } else {
+      indexById.set(itemId, [i]);
+      idsToFetch.push(itemId);
     }
   }
 
-  for (let offset = 0; offset < indicesToFetch.length; offset += SEARCH_HYDRATE_CONCURRENCY) {
-    const batch = indicesToFetch.slice(offset, offset + SEARCH_HYDRATE_CONCURRENCY);
+  if (idsToFetch.length === 0) {
+    return hydrated;
+  }
+
+  const chunks: string[][] = [];
+  for (let offset = 0; offset < idsToFetch.length; offset += BATCH_GET_CHUNK_SIZE) {
+    chunks.push(idsToFetch.slice(offset, offset + BATCH_GET_CHUNK_SIZE));
+  }
+
+  for (let offset = 0; offset < chunks.length; offset += BATCH_GET_CONCURRENCY) {
+    const batch = chunks.slice(offset, offset + BATCH_GET_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (chunkIds) => {
+        try {
+          const response = await fetch(`${url}/api/items/batch/get`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({ libraryItemIds: chunkIds }),
+            signal: AbortSignal.timeout(20_000),
+          });
+          if (!response.ok) {
+            serverLogger.warn(
+              {
+                event: 'audiobookshelf.import.batch_get_failed',
+                status: response.status,
+                count: chunkIds.length,
+              },
+              'Audiobookshelf batch/get returned non-OK status',
+            );
+            return;
+          }
+          const payload = await response.json();
+          const data = asRecord(payload);
+          const batchItems = Array.isArray(data?.libraryItems)
+            ? data.libraryItems
+            : Array.isArray(payload)
+              ? payload
+              : [];
+          for (const rawItem of batchItems) {
+            const fullItem = asRecord(rawItem);
+            const itemId = typeof fullItem?.id === 'string' ? fullItem.id.trim() : '';
+            if (!fullItem || !itemId) continue;
+            const indices = indexById.get(itemId);
+            if (!indices) continue;
+            for (const index of indices) {
+              hydrated[index] = fullItem;
+            }
+          }
+        } catch (error) {
+          serverLogger.warn(
+            {
+              event: 'audiobookshelf.import.batch_get_error',
+              count: chunkIds.length,
+              error: errorToLog(error),
+            },
+            'Failed to batch-hydrate Audiobookshelf library items',
+          );
+        }
+      }),
+    );
+  }
+
+  const remainingIndices: number[] = [];
+  for (let i = 0; i < hydrated.length && remainingIndices.length < FALLBACK_ITEM_HYDRATE_MAX; i += 1) {
+    const item = hydrated[i];
+    if (!Array.isArray(item.libraryFiles) && typeof item.id === 'string' && item.id.trim()) {
+      remainingIndices.push(i);
+    }
+  }
+
+  for (let offset = 0; offset < remainingIndices.length; offset += FALLBACK_ITEM_HYDRATE_CONCURRENCY) {
+    const batch = remainingIndices.slice(offset, offset + FALLBACK_ITEM_HYDRATE_CONCURRENCY);
     await Promise.all(
       batch.map(async (index) => {
-        const itemId = String(rawItems[index].id).trim();
+        const itemId = String(hydrated[index].id).trim();
         try {
           const fullItem = await fetchRawItem(url, token, itemId);
           if (fullItem) hydrated[index] = fullItem;
         } catch (error) {
           serverLogger.warn(
             {
-              event: 'audiobookshelf.import.search_hydrate_failed',
+              event: 'audiobookshelf.import.hydrate_fallback_failed',
               itemId,
               error: errorToLog(error),
             },
-            'Failed to hydrate Audiobookshelf search result item',
+            'Failed to hydrate Audiobookshelf item fallback',
           );
         }
       }),
@@ -376,7 +460,7 @@ export async function listAudiobookshelfImportBooks(options?: {
       const item = asRecord(hitRec.libraryItem) ?? hitRec;
       extracted.push(item);
     }
-    rawItems = await hydrateSearchItems(config.url, config.token, extracted);
+    rawItems = await hydrateItemsWithLibraryFiles(config.url, config.token, extracted);
     total = rawItems.length;
   } else {
     const endpoint = `${config.url}/api/libraries/${encodeURIComponent(selectedLibraryId)}/items?limit=${limit}&sort=addedAt&desc=1&minified=0`;
@@ -401,7 +485,8 @@ export async function listAudiobookshelfImportBooks(options?: {
       : Array.isArray(payload)
         ? payload
         : [];
-    rawItems = results.map(asRecord).filter((entry): entry is JsonRecord => entry !== null);
+    const browseItems = results.map(asRecord).filter((entry): entry is JsonRecord => entry !== null);
+    rawItems = await hydrateItemsWithLibraryFiles(config.url, config.token, browseItems);
     total = typeof data?.total === 'number' && Number.isFinite(data.total) ? data.total : rawItems.length;
   }
 

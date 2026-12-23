@@ -104,7 +104,7 @@ describe('audiobookshelf-import server module', () => {
     ]);
   });
 
-  test('listAudiobookshelfImportBooks hydrates minified search hits to discover companion PDFs', async () => {
+  test('listAudiobookshelfImportBooks hydrates minified search hits via batch/get to discover companion PDFs', async () => {
     const fetchMock = vi.fn(async (url: string | URL) => {
       const target = String(url);
       if (target.includes('/search?q=hebrews')) {
@@ -125,18 +125,22 @@ describe('audiobookshelf-import server module', () => {
           ],
         }), { status: 200 });
       }
-      if (target.endsWith('/api/items/item-1')) {
+      if (target.endsWith('/api/items/batch/get')) {
         return new Response(JSON.stringify({
-          id: 'item-1',
-          media: {
-            metadata: { title: 'Hebrews', authorName: 'Author A' },
-            ebookFormat: 'epub',
-            ebookFile: { ino: '1', metadata: { filename: 'hebrews.epub', ext: '.epub', size: 100 } },
-            numTracks: 0,
-            coverPath: '/cover.jpg',
-          },
-          libraryFiles: [
-            { ino: '2', fileType: 'ebook', metadata: { filename: 'hebrews.pdf', ext: '.pdf', size: 4096 } },
+          libraryItems: [
+            {
+              id: 'item-1',
+              media: {
+                metadata: { title: 'Hebrews', authorName: 'Author A' },
+                ebookFormat: 'epub',
+                ebookFile: { ino: '1', metadata: { filename: 'hebrews.epub', ext: '.epub', size: 100 } },
+                numTracks: 0,
+                coverPath: '/cover.jpg',
+              },
+              libraryFiles: [
+                { ino: '2', fileType: 'ebook', metadata: { filename: 'hebrews.pdf', ext: '.pdf', size: 4096 } },
+              ],
+            },
           ],
         }), { status: 200 });
       }
@@ -158,6 +162,128 @@ describe('audiobookshelf-import server module', () => {
     });
     expect(result.items[0].pdfFiles).toEqual([
       { ino: '2', filename: 'hebrews.pdf', size: 4096, isPrimary: false },
+    ]);
+  });
+
+  test('listAudiobookshelfImportBooks hydrates browse results via batch/get to discover supplementary PDFs', async () => {
+    global.fetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes('/items?limit=1500')) {
+        return new Response(JSON.stringify({
+          total: 2,
+          results: [
+            {
+              id: 'item-epub-pdf',
+              media: {
+                metadata: { title: 'St. Ephrem', authorName: 'Ephrem' },
+                ebookFormat: 'epub',
+                ebookFile: { ino: '10', metadata: { filename: 'ephrem.epub', ext: '.epub', size: 500 } },
+                numTracks: 0,
+              },
+            },
+            {
+              id: 'item-audio',
+              media: {
+                metadata: { title: 'Audio Only', authorName: 'Speaker' },
+                numTracks: 3,
+              },
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (target.endsWith('/api/items/batch/get')) {
+        expect(init?.method).toBe('POST');
+        const body = JSON.parse(String(init?.body)) as { libraryItemIds: string[] };
+        expect(body.libraryItemIds).toEqual(['item-epub-pdf', 'item-audio']);
+        return new Response(JSON.stringify({
+          libraryItems: [
+            {
+              id: 'item-epub-pdf',
+              media: {
+                metadata: { title: 'St. Ephrem', authorName: 'Ephrem' },
+                ebookFormat: 'epub',
+                ebookFile: { ino: '10', metadata: { filename: 'ephrem.epub', ext: '.epub', size: 500 } },
+                numTracks: 0,
+              },
+              libraryFiles: [
+                { ino: '10', fileType: 'ebook', isSupplementary: false, metadata: { filename: 'ephrem.epub', ext: '.epub', size: 500 } },
+                { ino: '11', fileType: 'ebook', isSupplementary: true, metadata: { filename: 'ephrem.pdf', ext: '.pdf', size: 8192 } },
+              ],
+            },
+            {
+              id: 'item-audio',
+              media: {
+                metadata: { title: 'Audio Only', authorName: 'Speaker' },
+                numTracks: 3,
+              },
+              libraryFiles: [
+                { ino: '20', fileType: 'audio', metadata: { filename: 'part1.m4b', ext: '.m4b', size: 9999 } },
+              ],
+            },
+          ],
+        }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${target}`);
+    }) as unknown as typeof fetch;
+
+    const result = await listAudiobookshelfImportBooks();
+    expect(result.items).toHaveLength(2);
+    expect(result.items[0]).toMatchObject({
+      id: 'item-epub-pdf',
+      hasPdf: true,
+      hasEpub: true,
+      hasAudio: false,
+      pdfFiles: [{ ino: '11', filename: 'ephrem.pdf', size: 8192, isPrimary: false }],
+    });
+    expect(result.items[1]).toMatchObject({
+      id: 'item-audio',
+      hasPdf: false,
+      hasAudio: true,
+    });
+  });
+
+  test('listAudiobookshelfImportBooks falls back to per-item GET when batch/get fails', async () => {
+    global.fetch = vi.fn(async (url: string | URL) => {
+      const target = String(url);
+      if (target.includes('/items?limit=1500')) {
+        return new Response(JSON.stringify({
+          total: 1,
+          results: [
+            {
+              id: 'item-fallback',
+              media: {
+                metadata: { title: 'Fallback Book' },
+                ebookFormat: 'epub',
+                numTracks: 0,
+              },
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (target.endsWith('/api/items/batch/get')) {
+        return new Response('Not Found', { status: 404 });
+      }
+      if (target.endsWith('/api/items/item-fallback')) {
+        return new Response(JSON.stringify({
+          id: 'item-fallback',
+          media: {
+            metadata: { title: 'Fallback Book' },
+            ebookFormat: 'epub',
+            numTracks: 0,
+          },
+          libraryFiles: [
+            { ino: '99', fileType: 'ebook', isSupplementary: true, metadata: { filename: 'fb.pdf', ext: '.pdf', size: 2048 } },
+          ],
+        }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${target}`);
+    }) as unknown as typeof fetch;
+
+    const result = await listAudiobookshelfImportBooks();
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].hasPdf).toBe(true);
+    expect(result.items[0].pdfFiles).toEqual([
+      { ino: '99', filename: 'fb.pdf', size: 2048, isPrimary: false },
     ]);
   });
 

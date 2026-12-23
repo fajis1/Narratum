@@ -100,15 +100,31 @@ export function AudiobookshelfImportPane({
     };
   }, [loadBooks]);
 
+  const counts = useMemo(() => {
+    let pdfNoAudio = 0;
+    let allPdf = 0;
+    for (const book of books) {
+      if (book.hasPdf) {
+        allPdf += 1;
+        if (!book.hasAudio) pdfNoAudio += 1;
+      }
+    }
+    return { pdfNoAudio, allPdf, all: books.length };
+  }, [books]);
+
   const filteredBooks = useMemo(() => {
-    if (filterMode === 'pdf-no-audio') {
-      return books.filter((book) => book.hasPdf && !book.hasAudio);
-    }
-    if (filterMode === 'all-pdf') {
-      return books.filter((book) => book.hasPdf);
-    }
-    return books;
-  }, [books, filterMode]);
+    const query = searchInput.trim().toLowerCase();
+    return books.filter((book) => {
+      if (filterMode === 'pdf-no-audio' && (!book.hasPdf || book.hasAudio)) return false;
+      if (filterMode === 'all-pdf' && !book.hasPdf) return false;
+      if (query) {
+        const titleMatch = book.title.toLowerCase().includes(query);
+        const authorMatch = book.author.toLowerCase().includes(query);
+        if (!titleMatch && !authorMatch) return false;
+      }
+      return true;
+    });
+  }, [books, filterMode, searchInput]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -210,9 +226,9 @@ export function AudiobookshelfImportPane({
             value={filterMode}
             onChange={setFilterMode}
             options={[
-              { value: 'pdf-no-audio', label: 'PDFs (No Audio)' },
-              { value: 'all-pdf', label: 'All PDFs' },
-              { value: 'all', label: 'All Books' },
+              { value: 'pdf-no-audio', label: `PDFs (No Audio) (${counts.pdfNoAudio})` },
+              { value: 'all-pdf', label: `All PDFs (${counts.allPdf})` },
+              { value: 'all', label: `All Books (${counts.all})` },
             ]}
             className="grid-cols-3"
           />
