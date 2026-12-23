@@ -17,8 +17,10 @@ import {
   RefreshIcon,
   CheckIcon,
   BrowserIcon,
+  DownloadIcon,
 } from '@/components/icons/Icons';
 import { DocumentUploader, type UploadBatchState } from './DocumentUploader';
+import { AudiobookshelfImportPane } from './AudiobookshelfImportPane';
 
 interface UploadMenuDialogProps {
   isOpen: boolean;
@@ -26,7 +28,7 @@ interface UploadMenuDialogProps {
   onUploadBatchChange?: (state: UploadBatchState) => void;
 }
 
-type TabValue = 'file' | 'create' | 'url';
+type TabValue = 'file' | 'create' | 'url' | 'audiobookshelf';
 
 type SidebarSection = {
   id: TabValue;
@@ -38,6 +40,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
   { id: 'file', label: 'Upload Files', icon: UploadIcon },
   { id: 'create', label: 'Create Document', icon: FileIcon },
   { id: 'url', label: 'Import from Web', icon: BrowserIcon },
+  { id: 'audiobookshelf', label: 'Audiobookshelf', icon: DownloadIcon },
 ];
 
 export function UploadMenuDialog({
@@ -47,6 +50,7 @@ export function UploadMenuDialog({
 }: UploadMenuDialogProps) {
   const { uploadDocuments } = useDocuments();
   const [activeTab, setActiveTab] = useState<TabValue>('file');
+  const [isImportingAbs, setIsImportingAbs] = useState(false);
 
   // --- Create Text/Markdown State ---
   const [docName, setDocName] = useState('');
@@ -154,7 +158,7 @@ export function UploadMenuDialog({
 
   const handleClose = () => {
     // Only allow closing if not actively processing
-    if (isCreatingDoc || importStep === 'fetching' || importStep === 'converting' || importStep === 'uploading') {
+    if (isCreatingDoc || isImportingAbs || importStep === 'fetching' || importStep === 'converting' || importStep === 'uploading') {
       return;
     }
     onClose();
@@ -170,6 +174,11 @@ export function UploadMenuDialog({
       onSectionChange={handleTabChange}
       className="h-[480px]"
     >
+      {/* TAB 4: Audiobookshelf PDF Import */}
+      {activeTab === 'audiobookshelf' && (
+        <AudiobookshelfImportPane onImportingChange={setIsImportingAbs} />
+      )}
+
       {/* TAB 1: File Uploader */}
       {activeTab === 'file' && (
         <div className="h-full flex flex-col gap-4 animate-fade-in">
