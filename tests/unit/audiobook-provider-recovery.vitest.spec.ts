@@ -483,3 +483,26 @@ test('permanent structured status wins over misleading timeout names; explicit c
   expect(classifyAudiobookFailure(new DOMException('Timed out', 'AbortError'), { provider: 'gemini', stage: 'repair' }).failureCategory).toBe('provider_transient');
   expect(classifyAudiobookFailure(new DOMException('User stopped', 'AbortError'), { stage: 'repair', cancelled: true }).failureCategory).toBe('cancelled');
 });
+
+test('Undici socket close and stream timeout errors classify as transient provider failures', () => {
+  const direct = Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' });
+  expect(classifyAudiobookFailure(direct, { provider: 'custom-openai', model: 'kokoro', stage: 'tts_recording' }))
+    .toMatchObject({ failureCategory: 'provider_transient', providerCode: 'UND_ERR_SOCKET' });
+
+  const wrapped = new TypeError('terminated', {
+    cause: Object.assign(new Error('other side closed'), { name: 'SocketError', code: 'UND_ERR_SOCKET' }),
+  });
+  expect(classifyAudiobookFailure(wrapped, { provider: 'custom-openai', model: 'kokoro', stage: 'tts_recording' }))
+    .toMatchObject({ failureCategory: 'provider_transient', providerCode: 'UND_ERR_SOCKET' });
+
+  for (const code of ['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_CLOSED', 'EPIPE', 'ECONNABORTED']) {
+    const error = Object.assign(new Error('socket failure'), { code });
+    expect(classifyAudiobookFailure(error, { provider: 'custom-openai', model: 'kokoro', stage: 'tts_recording' }))
+      .toMatchObject({ failureCategory: 'provider_transient', providerCode: code });
+  }
+
+  expect(classifyAudiobookFailure(new Error('other side closed'), { provider: 'custom-openai', model: 'kokoro', stage: 'tts_recording' }))
+    .toMatchObject({ failureCategory: 'provider_transient' });
+  expect(classifyAudiobookFailure(new Error('Unexpected encoder error'), { provider: 'custom-openai', model: 'kokoro', stage: 'tts_recording' }))
+    .toMatchObject({ failureCategory: 'technical_unknown' });
+});

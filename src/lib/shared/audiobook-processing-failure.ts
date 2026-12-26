@@ -50,10 +50,10 @@ export function classifyAudiobookFailure(error: unknown, context: Partial<Audiob
   if (context.cancelled || name === 'AudiobookJobStoppedError') failureCategory = 'cancelled';
   else if ([400, 401, 402, 403, 404, 422].includes(httpStatus ?? 0) && !temporary403) failureCategory = 'provider_configuration';
   else if (httpStatus === 429 || httpStatus === 408 || (httpStatus !== undefined && httpStatus >= 500 && httpStatus <= 599) || temporary403
-    || ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'TIMEOUT', 'UNAVAILABLE', 'INTERNAL', 'DEADLINE_EXCEEDED'].includes(code ?? '')
-    || ['TimeoutError', 'APIConnectionError', 'APIConnectionTimeoutError', 'GeminiTtsTransportError', 'ConnectTimeout', 'ReadTimeout', 'WriteTimeout', 'PoolTimeout', 'ConnectError', 'ReadError', 'NetworkError'].includes(String(name))
+    || ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_CLOSED', 'EPIPE', 'ECONNABORTED', 'TIMEOUT', 'UNAVAILABLE', 'INTERNAL', 'DEADLINE_EXCEEDED'].includes(code ?? '')
+    || ['TimeoutError', 'APIConnectionError', 'APIConnectionTimeoutError', 'GeminiTtsTransportError', 'ConnectTimeout', 'ReadTimeout', 'WriteTimeout', 'PoolTimeout', 'ConnectError', 'ReadError', 'NetworkError', 'SocketError'].includes(String(name))
     || (context.provider && name === 'AbortError')
-    || (context.provider && /fetch failed|network timeout|Kokoro did not become ready before the startup timeout/i.test(message))) failureCategory = 'provider_transient';
+    || (context.provider && /fetch failed|network timeout|other side closed|socket hang up|Kokoro did not become ready before the startup timeout/i.test(message))) failureCategory = 'provider_transient';
   else if (context.failureCategory === 'content_validation') failureCategory = 'content_validation';
   return { failureCategory, provider: safeIdentifier(context.provider), stage: context.stage,
     httpStatus, providerCode: code ?? (context.provider && /Kokoro did not become ready before the startup timeout/i.test(message) ? 'KOKORO_STARTUP_TIMEOUT' : undefined), model: safeIdentifier(context.model), attempts: context.attempts,

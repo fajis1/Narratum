@@ -183,10 +183,6 @@ const inflightRequests = new Map<string, InflightEntry>();
 const TEST_TTS_MOCK_PATH = resolve(process.cwd(), 'tests/files/sample.mp3');
 let testMockTtsBufferPromise: Promise<Buffer | null> | null = null;
 
-function sleep(ms: number) {
-  return new Promise((res) => setTimeout(res, ms));
-}
-
 function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
   if (ms <= 0) return Promise.resolve();
   if (signal.aborted) {
@@ -458,7 +454,19 @@ async function getTestMockTtsBuffer(testNamespace?: string | null): Promise<Buff
   return testMockTtsBufferPromise;
 }
 
-async function fetchTTSBufferWithRetry(
+export function isRetryableOpenAiTtsError(error: unknown): boolean {
+  const status = getUpstreamStatus(error);
+  if (status !== undefined) {
+    return status === 429 || status === 408 || status >= 500;
+  }
+  const failure = classifyAudiobookFailure(error, {
+    provider: 'openai-compatible',
+    stage: 'tts_recording',
+  });
+  return failure.failureCategory === 'provider_transient';
+}
+
+export async function fetchTTSBufferWithRetry(
   openai: OpenAI,
   createParams: ExtendedSpeechParams,
   signal: AbortSignal,
@@ -477,13 +485,11 @@ async function fetchTTSBufferWithRetry(
         throw error;
       }
 
-      const status = getUpstreamStatus(error) ?? 0;
-      const retryable = status === 429 || status >= 500;
-      if (!retryable || attempt >= maxRetries) {
+      if (!isRetryableOpenAiTtsError(error) || attempt >= maxRetries) {
         throw error;
       }
 
-      await sleep(Math.min(delay, OPENAI_RETRY_MAX_DELAY_MS));
+      await sleepWithSignal(Math.min(delay, OPENAI_RETRY_MAX_DELAY_MS), signal);
       delay = Math.min(OPENAI_RETRY_MAX_DELAY_MS, delay * OPENAI_RETRY_BACKOFF);
       attempt += 1;
     }
