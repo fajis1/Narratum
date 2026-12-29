@@ -3,11 +3,27 @@ import { authenticateUserApiKey } from '@/lib/server/auth/api-key';
 import { handleMcpJsonRpc } from '@/lib/server/mcp/protocol';
 import { errorResponse } from '@/lib/server/errors/next-response';
 import { serverLogger } from '@/lib/server/logger';
+import { isAllowedMcpOrigin } from '@/lib/server/mcp/origin';
 
 export const dynamic = 'force-dynamic';
 
+function forbiddenOriginResponse() {
+  return NextResponse.json(
+    {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32003, message: 'Forbidden cross-origin MCP request.' },
+    },
+    { status: 403, headers: { 'Cache-Control': 'no-store' } },
+  );
+}
+
 export async function POST(request: NextRequest) {
   try {
+    if (!isAllowedMcpOrigin(request)) {
+      return forbiddenOriginResponse();
+    }
+
     const auth = await authenticateUserApiKey(request);
     if (!auth.ok) {
       return NextResponse.json(
@@ -74,7 +90,10 @@ export async function GET() {
   });
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
+  if (!isAllowedMcpOrigin(request)) {
+    return forbiddenOriginResponse();
+  }
   return new NextResponse(null, {
     status: 204,
     headers: { 'Cache-Control': 'no-store' },

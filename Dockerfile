@@ -5,7 +5,7 @@ ARG ONNXRUNTIME_NODE_INSTALL_CUDA=skip
 
 # Stage 1: extract seaweedfs weed binary (for optional embedded weed mini)
 # 4.53 fixes the 1 ms Raft quorum loop after single-master restarts (#12463).
-FROM chrislusf/seaweedfs:4.53 AS seaweedfs-builder
+FROM chrislusf/seaweedfs:4.59 AS seaweedfs-builder
 RUN cp "$(command -v weed)" /tmp/weed && \
     (wget -qO /tmp/SeaweedFS-LICENSE.txt "https://raw.githubusercontent.com/seaweedfs/seaweedfs/master/LICENSE" || \
      wget -qO /tmp/SeaweedFS-LICENSE.txt "https://raw.githubusercontent.com/seaweedfs/seaweedfs/main/LICENSE")
@@ -15,7 +15,7 @@ FROM nats:2.11-alpine AS nats-builder
 RUN cp "$(command -v nats-server)" /tmp/nats-server
 
 # Stage 2: build the Next.js app
-FROM node:lts-slim AS app-builder
+FROM node:26.15.1-slim AS app-builder
 
 # Install pnpm globally
 RUN npm install -g pnpm@10.33.4
@@ -55,7 +55,7 @@ RUN mkdir -p /app/THIRD_PARTY_LICENSES && \
 
 
 # Stage 3: minimal runtime image
-FROM node:lts-slim AS runner
+FROM node:26.15.1-slim AS runner
 
 # Add runtime OS dependencies:
 # - libreoffice-writer: required for DOCX → PDF conversion

@@ -48,16 +48,16 @@ jobs:
       uses: actions/cache@v5
       with:
         path: /tmp/ci-seaweedfs
-        key: seaweedfs-4.53-${{ runner.os }}-${{ runner.arch }}-v1
+        key: seaweedfs-4.59-${{ runner.os }}-${{ runner.arch }}-v1
     - name: Configure trusted Docker Hub cache
       if: steps.weed-cache.outputs.cache-hit != 'true'
       run: bash scripts/ci-configure-docker-mirror.sh
     - name: Retrieve pinned SeaweedFS binary
       if: steps.weed-cache.outputs.cache-hit != 'true'
       run: |
-        bash scripts/ci-docker-pull-with-retry.sh chrislusf/seaweedfs:4.53
-        WEED_PATH=$(docker run --pull=never --rm --entrypoint sh chrislusf/seaweedfs:4.53 -lc 'command -v weed')
-        CID=$(docker create --pull=never chrislusf/seaweedfs:4.53)
+        bash scripts/ci-docker-pull-with-retry.sh chrislusf/seaweedfs:4.59
+        WEED_PATH=$(docker run --pull=never --rm --entrypoint sh chrislusf/seaweedfs:4.59 -lc 'command -v weed')
+        CID=$(docker create --pull=never chrislusf/seaweedfs:4.59)
         trap 'docker rm -f "$CID"' EXIT
         mkdir -p /tmp/ci-seaweedfs
         docker cp "${CID}:${WEED_PATH}" /tmp/ci-seaweedfs/weed

@@ -7,6 +7,7 @@ import {
   recordMcpClientHeartbeat,
   submitMcpTaskResult,
 } from './queue';
+import { MCP_LIBRARY_TOOLS, MCP_LIBRARY_TOOL_NAMES, handleMcpLibraryToolCall } from './library-tools';
 
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'] as const;
 
@@ -30,7 +31,7 @@ interface JsonRpcResponse {
   error?: { code: number; message: string; data?: unknown };
 }
 
-export const MCP_TOOLS = [
+export const MCP_QUEUE_TOOLS = [
   {
     name: 'narratum_status',
     description: 'Check connected MCP agents, pending task counts, and recent tasks for this Narratum user account.',
@@ -114,6 +115,8 @@ export const MCP_TOOLS = [
     },
   },
 ] as const;
+
+export const MCP_TOOLS = [...MCP_QUEUE_TOOLS, ...MCP_LIBRARY_TOOLS] as const;
 
 export const MCP_PROMPTS = [
   {
@@ -285,6 +288,10 @@ async function handleToolCall(
     };
   }
 
+  if (MCP_LIBRARY_TOOL_NAMES.has(name)) {
+    return await handleMcpLibraryToolCall(name, args, ctx);
+  }
+
   return {
     isError: true,
     content: [textContent(`Unknown tool: ${name}`)],
@@ -342,7 +349,7 @@ async function handleSingleMessage(
           version: '1.0.0',
         },
         instructions:
-          'This MCP server queues text-AI tasks (audiobook cleanup, pronunciation scanning/repair, batch refine, Drama Director planning, metadata) for the authenticated Narratum user. Use narratum_claim_next_task, execute each prompt faithfully without extra commentary, and submit via narratum_submit_task_result. Audio synthesis (gemini-3.8-flash-tts) remains server-side on the user Gemini API key.',
+          'This MCP server provides two capabilities for the authenticated Narratum user: (1) text-AI worker queue tools (narratum_claim_next_task, narratum_submit_task_result, narratum_fail_task) for audiobook cleanup, scanning, pronunciation repair, and Drama Director planning; and (2) library/reading/audiobook tools (list/get/create/import-url/rename/delete documents, reading progress, audiobooks, chapter text, job control, redacted profiles). Audio synthesis (gemini-3.8-flash-tts) remains server-side on the user Gemini API key.',
       },
     };
   }
