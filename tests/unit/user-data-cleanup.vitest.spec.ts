@@ -103,8 +103,8 @@ describe('user data cleanup', () => {
     expect(mocks.deleteDocumentBlob).not.toHaveBeenCalled();
     expect(mocks.deleteDocumentPreviewArtifacts).not.toHaveBeenCalled();
     expect(mocks.deleteDocumentPreviewRows).not.toHaveBeenCalled();
-    // Only the three non-cascading DB row deletes (tts usage, job events, verification).
-    expect(mocks.deleteWhere).toHaveBeenCalledTimes(3);
+    // Only the five non-cascading DB row deletes (tts usage, job events, MCP tasks, MCP clients, verification).
+    expect(mocks.deleteWhere).toHaveBeenCalledTimes(5);
   });
 
   test('blocks database cleanup when storage cleanup fails', async () => {

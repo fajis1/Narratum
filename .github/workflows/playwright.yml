@@ -67,7 +67,7 @@ jobs:
       run: |
         sudo install -m 0755 /tmp/ci-seaweedfs/weed /usr/local/bin/weed
         weed version | tee /tmp/weed-version.txt
-        grep -Eq '(^|[^0-9])4\.53([^0-9]|$)' /tmp/weed-version.txt
+        grep -Eq '(^|[^0-9])4\.59([^0-9]|$)' /tmp/weed-version.txt
     - name: Install NATS server binary
       run: |
         curl --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 120 -fsSL -o /tmp/nats-server.tar.gz \
