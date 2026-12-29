@@ -29,3 +29,5 @@ export const systemLogs = usePostgres ? postgresSchema.systemLogs : sqliteSchema
 export const supportPayments = usePostgres ? postgresSchema.supportPayments : sqliteSchema.supportPayments;
 export const supportAuditEvents = usePostgres ? postgresSchema.supportAuditEvents : sqliteSchema.supportAuditEvents;
 export const paypalWebhookEvents = usePostgres ? postgresSchema.paypalWebhookEvents : sqliteSchema.paypalWebhookEvents;
+export const mcpAiTasks = usePostgres ? postgresSchema.mcpAiTasks : sqliteSchema.mcpAiTasks;
+export const mcpClients = usePostgres ? postgresSchema.mcpClients : sqliteSchema.mcpClients;

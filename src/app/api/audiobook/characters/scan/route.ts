@@ -1,3 +1,4 @@
+import { runCharacterExtractViaMcp } from '@/lib/server/mcp/smart-audio-cleanup';
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, or, sql } from 'drizzle-orm';
 
@@ -199,8 +200,9 @@ export async function POST(request: NextRequest) {
     const scope = await loadScope(request, documentId, profileId);
     if (scope instanceof Response) return scope;
     const geminiApiKey = (scope.profile.geminiApiKey || '').trim();
-    if (!geminiApiKey) {
-      return NextResponse.json({ error: 'The selected profile needs a Gemini API key.' }, { status: 400 });
+    const hasApiFallback = Boolean(geminiApiKey || scope.profile.backupGeminiApiKey?.trim());
+    if (!hasApiFallback && !scope.profile.useMcpAgent) {
+      return NextResponse.json({ error: 'The selected profile needs a Gemini API key or an enabled MCP agent.' }, { status: 400 });
     }
 
     let source;
@@ -223,27 +225,56 @@ export async function POST(request: NextRequest) {
       throw error;
     }
 
-    const { connect, StringCodec } = await import('nats');
-    const connection = await connect({
-      servers: process.env.NATS_URL || 'nats://127.0.0.1:4222',
-      maxReconnectAttempts: 1,
-      timeout: 2_000,
-    });
+    let workerResult: Record<string, unknown> | null = null;
+    if (scope.profile.useMcpAgent === true) {
+      try {
+        workerResult = await runCharacterExtractViaMcp({
+          userId: scope.userId,
+          profile: scope.profile,
+          hasApiFallback: scope.profile.mcpFallbackToApi !== false && hasApiFallback,
+          rawText: source.text,
+          metadata: { documentId, profileId },
+        });
+      } catch (mcpErr) {
+        serverLogger.warn({
+          event: 'audiobook.multivoice.cast.mcp_failed',
+          documentId,
+          error: mcpErr instanceof Error ? mcpErr.message : String(mcpErr),
+          willFallback: scope.profile.mcpFallbackToApi !== false && hasApiFallback,
+        }, 'MCP character extraction failed');
+        if (scope.profile.mcpFallbackToApi === false || !hasApiFallback) {
+          return NextResponse.json({
+            code: 'MCP_AGENT_FAILED',
+            error: mcpErr instanceof Error ? mcpErr.message : 'MCP character scan failed.',
+          }, { status: 502 });
+        }
+      }
+    }
+
+    let connection: import('nats').NatsConnection | null = null;
     try {
-      const codec = StringCodec();
-      const response = await connection.request(
-        'audiobooks.multivoice.extract',
-        codec.encode(JSON.stringify({
-          user_id: scope.userId,
-          api_key: geminiApiKey,
-          backup_api_key: (scope.profile.backupGeminiApiKey || '').trim(),
-          raw_text: source.text,
-          ai_model: resolveCleanupAiModel(scope.profile),
-          ai_model_fallbacks: resolveCleanupAiModels(scope.profile).slice(1),
-        })),
-        { timeout: 300_000 },
-      );
-      const workerResult = JSON.parse(codec.decode(response.data)) as Record<string, unknown>;
+      if (!workerResult) {
+        const { connect, StringCodec } = await import('nats');
+        connection = await connect({
+          servers: process.env.NATS_URL || 'nats://127.0.0.1:4222',
+          maxReconnectAttempts: 1,
+          timeout: 2_000,
+        });
+        const codec = StringCodec();
+        const response = await connection.request(
+          'audiobooks.multivoice.extract',
+          codec.encode(JSON.stringify({
+            user_id: scope.userId,
+            api_key: geminiApiKey,
+            backup_api_key: (scope.profile.backupGeminiApiKey || '').trim(),
+            raw_text: source.text,
+            ai_model: resolveCleanupAiModel(scope.profile),
+            ai_model_fallbacks: resolveCleanupAiModels(scope.profile).slice(1),
+          })),
+          { timeout: 300_000 },
+        );
+        workerResult = JSON.parse(codec.decode(response.data)) as Record<string, unknown>;
+      }
       const failure = explainCharacterScanFailure(workerResult.message);
       if (workerResult.status === 'rate_limit') {
         return NextResponse.json({
@@ -285,7 +316,7 @@ export async function POST(request: NextRequest) {
           : {},
       });
     } finally {
-      await connection.close();
+      if (connection) await connection.close();
     }
   } catch (error) {
     serverLogger.error({

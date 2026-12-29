@@ -1,3 +1,4 @@
+import { runMultiVoiceAssignViaMcp, runSmartAudioCleanupViaMcp } from '@/lib/server/mcp/smart-audio-cleanup';
 import { persistAudiobookChapter } from './chapter-record';
 import { mergeJobSettings } from './retry-settings';
 import { createChapterOmissionEvidence, getChapterOmissionReason, isValidChapterOmissionEvidence, type ChapterOmissionEvidence, type ChapterOmissionReason } from './chapter-omissions';
@@ -1180,7 +1181,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
       ? await readBookLexicon(userId, doc.id)
       : null;
     if (recoverySnapshot && selectedProfile && jobSettings.sourceRecoveryPronunciationSnapshot === undefined) {
-      const localLexicon = await resolveSourceRecoveryLexicon({ snapshot: recoverySnapshot, profile: selectedProfile,
+      const localLexicon = await resolveSourceRecoveryLexicon({ userId, snapshot: recoverySnapshot, profile: selectedProfile,
         texts: chapters.map((chapter) => chapter.text), knownPronunciations: {
           ...pronunciationsFromBookLexicon(bookLexicon), ...resolvedPronunciations,
         },
@@ -1221,6 +1222,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
       definitionPassRan = true;
       try {
         bookLexicon = await resolveSmartAudioBookLexicon({
+          userId,
           profile: selectedProfile,
           candidates,
           existing: bookLexicon?.profileId === selectedProfile.id ? bookLexicon : null,
@@ -1415,21 +1417,23 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
       cleanup_target_characters: cleanupTargetCharacters,
     }, 'Prepared audiobook cleanup plan.');
 
-    let nc: import("nats").NatsConnection | null = null;
-    let sc: import("nats").Codec<string> | null = null;
-    if (useSmartAudio) {
+    const natsHolder: { nc: import("nats").NatsConnection | null; sc: import("nats").Codec<string> | null } = { nc: null, sc: null };
+    const ensureNatsConnection = async () => {
+      if (natsHolder.nc && natsHolder.sc) return { nc: natsHolder.nc, sc: natsHolder.sc };
       try {
         const { connect, StringCodec } = await import('nats');
         serverLogger.info({ event: 'audiobook.queue.smart_audio.init', bookId }, 'Connecting to NATS for Gemini worker...');
         const natsUrl = process.env.NATS_URL || "nats://127.0.0.1:4222";
-        nc = await connect({ servers: natsUrl, maxReconnectAttempts: 1, timeout: 2000 });
-        sc = StringCodec();
+        natsHolder.nc = await connect({ servers: natsUrl, maxReconnectAttempts: 1, timeout: 2000 });
+        natsHolder.sc = StringCodec();
+        return { nc: natsHolder.nc!, sc: natsHolder.sc! };
       } catch (e) {
         serverLogger.warn({ event: 'audiobook.queue.smart_audio.error', error: e }, 'Failed to connect to NATS, smart audio will fail');
+        throw new AudiobookProcessingError({ failureCategory: 'provider_transient', provider: 'nats', stage: 'cleanup_worker_connection' }, e);
       }
-    }
-    if (useSmartAudio && (!nc || !sc)) {
-      throw new AudiobookProcessingError({ failureCategory: 'provider_transient', provider: 'nats', stage: 'cleanup_worker_connection' });
+    };
+    if (useSmartAudio && !selectedProfile?.useMcpAgent) {
+      await ensureNatsConnection();
     }
 
     if (recoverySnapshot && jobSettings.sourceRecoveryPronunciationSnapshot === undefined) {
@@ -1502,7 +1506,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
       // ABORT CHECK: If user cancelled/deleted the job from the UI, abort processing
       if (!await workerStillOwnsAudiobookJob(job.id)) {
         serverLogger.info({ event: 'audiobook.queue.aborted', jobId: job.id }, 'Job was paused, cancelled, or deleted. Aborting worker loop.');
-        if (nc) await nc.close();
+        if (natsHolder.nc) await natsHolder.nc.close();
         return;
       }
 
@@ -1579,7 +1583,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
       if (canonicalHash !== null && !validatedCacheUsed) {
         throw new AudiobookProcessingError({ failureCategory: 'technical_unknown', stage: 'saved_review_text_requires_recording', chapterIndex: chapter.index });
       }
-      if (!validatedCacheUsed && useSmartAudio && nc && sc) {
+      if (!validatedCacheUsed && useSmartAudio) {
         const smartAudioProfileId = String(settings.smartAudioProfileId || '');
         const currentProfilesDocument = await readSmartAudioProfilesDocument(userId);
         const currentSelectedProfile = findSmartAudioProfileById(currentProfilesDocument, smartAudioProfileId);
@@ -1590,7 +1594,9 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
           // Key is stored per-profile; fall back to empty string which causes
           // the Python worker to return {status:"error"} and skip smart audio.
           const geminiApiKey = (currentSelectedProfile?.geminiApiKey || '').trim();
-          if (!geminiApiKey && !currentSelectedProfile?.backupGeminiApiKey?.trim()) throw new AudiobookProcessingError({ failureCategory: 'provider_configuration', provider: 'gemini', stage: 'smart_audio_cleanup', chapterIndex: chapter.index, model: resolveCleanupAiModel(currentSelectedProfile) });
+          const hasCleanupApiFallback = Boolean(geminiApiKey || currentSelectedProfile?.backupGeminiApiKey?.trim());
+          const useMcpForCleanup = Boolean(currentSelectedProfile?.useMcpAgent === true);
+          if (!hasCleanupApiFallback && !useMcpForCleanup) throw new AudiobookProcessingError({ failureCategory: 'provider_configuration', provider: 'gemini', stage: 'smart_audio_cleanup', chapterIndex: chapter.index, model: resolveCleanupAiModel(currentSelectedProfile) });
 
           const backupGeminiApiKey = (currentSelectedProfile?.backupGeminiApiKey || '').trim();
           const currentPronunciations = filterKokoroCompatiblePronunciationRecord({
@@ -1659,10 +1665,6 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
           }
 
           const smartAudioNatsTimeoutMs = resolveSmartAudioNatsTimeoutMs(currentSelectedProfile?.workerMode);
-          const msg = await nc.request(natsSubject, sc.encode(payload), {
-            timeout: smartAudioNatsTimeoutMs,
-          });
-          if (!await workerStillOwnsAudiobookJob(job.id)) throw new AudiobookJobStoppedError();
           const applyAuthoritativeBookTags = (value: unknown): unknown => {
             if (
               currentSelectedProfile?.workerMode === MULTI_VOICE_WORKER_MODE
@@ -1681,7 +1683,68 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
               }),
             };
           };
-          let workerResult = applyAuthoritativeBookTags(JSON.parse(sc.decode(msg.data))) as Record<string, unknown>;
+          const requestCleanupResult = async (
+            overrideFeedback?: Parameters<typeof buildSmartAudioValidationRepairPayload>[2],
+            overrideRejected?: unknown,
+          ): Promise<Record<string, unknown>> => {
+            if (useMcpForCleanup && currentSelectedProfile) {
+              try {
+                const mcpResponse = currentSelectedProfile.workerMode === MULTI_VOICE_WORKER_MODE
+                  ? await runMultiVoiceAssignViaMcp({
+                      userId,
+                      profile: currentSelectedProfile,
+                      hasApiFallback: currentSelectedProfile.mcpFallbackToApi !== false && hasCleanupApiFallback,
+                      rawText: enrichedChapterText,
+                      characters: multiVoiceCharacters,
+                      continuityState,
+                      pronunciations: applicablePronunciations,
+                      pronunciationPrompt: buildKokoroPronunciationInstructions(currentSelectedProfile),
+                      finalCleanupRules: FINAL_SMART_AUDIO_PRONUNCIATION_CHECK,
+                      validationFeedback: overrideFeedback ? (overrideFeedback instanceof Error ? overrideFeedback.message : String(overrideFeedback)) : undefined,
+                      rejectedOutput: overrideRejected !== undefined ? (typeof overrideRejected === 'string' ? overrideRejected : JSON.stringify(overrideRejected)) : undefined,
+                      metadata: { jobId: job.id, bookId, chapterIndex: chapter.index, chapterTitle: chapter.title },
+                    })
+                  : await runSmartAudioCleanupViaMcp({
+                      userId,
+                      profile: currentSelectedProfile,
+                      hasApiFallback: currentSelectedProfile.mcpFallbackToApi !== false && hasCleanupApiFallback,
+                      rawText: enrichedChapterText,
+                      prompt: buildSmartAudioCleanupPrompt(currentSelectedProfile.customTtsPrompt),
+                      pronunciationPrompt: buildKokoroPronunciationInstructions(currentSelectedProfile),
+                      finalCleanupRules: FINAL_SMART_AUDIO_PRONUNCIATION_CHECK,
+                      validationFeedback: overrideFeedback ? (overrideFeedback instanceof Error ? overrideFeedback.message : String(overrideFeedback)) : undefined,
+                      rejectedOutput: overrideRejected !== undefined ? (typeof overrideRejected === 'string' ? overrideRejected : JSON.stringify(overrideRejected)) : undefined,
+                      pronunciations: applicablePronunciations,
+                      abbreviations: currentSelectedProfile.abbreviations || {},
+                      books: currentSelectedProfile.books || {},
+                      metadata: { jobId: job.id, bookId, chapterIndex: chapter.index, chapterTitle: chapter.title },
+                    });
+                return applyAuthoritativeBookTags(mcpResponse) as Record<string, unknown>;
+              } catch (mcpErr) {
+                serverLogger.warn({
+                  event: 'audiobook.queue.smart_audio.mcp_failed',
+                  jobId: job.id,
+                  bookId,
+                  chapterIndex: chapter.index,
+                  error: mcpErr instanceof Error ? mcpErr.message : String(mcpErr),
+                  willFallback: currentSelectedProfile.mcpFallbackToApi !== false && hasCleanupApiFallback,
+                }, 'MCP Smart Audio cleanup failed');
+                if (currentSelectedProfile.mcpFallbackToApi === false || !hasCleanupApiFallback) {
+                  throw mcpErr;
+                }
+              }
+            }
+            const natsConn = await ensureNatsConnection();
+            const msgBody = overrideFeedback && overrideRejected
+              ? buildSmartAudioValidationRepairPayload(payload, overrideRejected, overrideFeedback)
+              : payload;
+            const natsMsg = await natsConn.nc.request(natsSubject, natsConn.sc.encode(msgBody), {
+              timeout: smartAudioNatsTimeoutMs,
+            });
+            return applyAuthoritativeBookTags(JSON.parse(natsConn.sc.decode(natsMsg.data))) as Record<string, unknown>;
+          };
+          let workerResult = await requestCleanupResult();
+          if (!await workerStillOwnsAudiobookJob(job.id)) throw new AudiobookJobStoppedError();
 
           if (workerResult.status === "rate_limit") {
             const diagnostic = workerResult.diagnostic as Record<string, unknown> | undefined;
@@ -1712,6 +1775,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
                 const timer = setInterval(() => { void check().catch(() => controller.abort()); }, 1000);
                 try {
                   return await repairSmartAudioWorkerPronunciations(candidate, {
+                    userId,
                     profile: currentSelectedProfile,
                     sourceText: cleanupSourceText,
                     dictionary: currentPronunciations,
@@ -1790,16 +1854,20 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
                   repairModel,
                   error: validationError,
                 }, 'Smart Audio output failed validation; requesting one correction with the quality-repair model.');
-                const repairMessage = await nc.request(
+                if (useMcpForCleanup) {
+                  return await requestCleanupResult(validationError, rejectedResult);
+                }
+                const natsConn = await ensureNatsConnection();
+                const repairMessage = await natsConn.nc.request(
                   natsSubject,
-                  sc.encode(buildSmartAudioValidationRepairPayload(
+                  natsConn.sc.encode(buildSmartAudioValidationRepairPayload(
                     payload,
                     rejectedResult,
                     validationError,
                   )),
                   { timeout: resolveSmartAudioNatsTimeoutMs(currentSelectedProfile?.workerMode) },
                 );
-                return applyAuthoritativeBookTags(JSON.parse(sc.decode(repairMessage.data)));
+                return applyAuthoritativeBookTags(JSON.parse(natsConn.sc.decode(repairMessage.data)));
               },
               sourceFallback: (rejectedResult) => ({
                 ...(rejectedResult && typeof rejectedResult === 'object' && !Array.isArray(rejectedResult)
@@ -1987,7 +2055,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
           const failure = classifyAudiobookFailure(e, { provider: 'gemini', stage: 'smart_audio_cleanup', chapterIndex: chapter.index,
             model: resolveCleanupAiModel(currentSelectedProfile) });
           if (failure.failureCategory === 'provider_transient' || (e instanceof SmartAudioTargetedRepairError && e.apiBlocked)) {
-            if (nc) await nc.close();
+            if (natsHolder.nc) await natsHolder.nc.close();
             await deferProviderFailure(job, { ...failure, failureCategory: 'provider_transient' });
             return;
           }
@@ -2004,7 +2072,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
           }
 
           serverLogger.error({ event: 'audiobook.queue.smart_audio.failed', error: { failure } }, 'Smart Audio failed with a technical or configuration error.');
-          if (nc) await nc.close();
+          if (natsHolder.nc) await natsHolder.nc.close();
           throw new AudiobookProcessingError(failure, e);
         }
       }
@@ -2048,6 +2116,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
               profileId: selectedProfile.id, sourceText: processedTextForTts,
               characterMap: resolvedDocumentSettings.smartAudioCharacters!, namespace: testNamespace });
             const drama = await generateCloudDramaAudiobook({
+              userId, profile: selectedProfile,
               savedReview, profileId: selectedProfile.id, quotaTracker: dramaQuotaTracker,
               cleanedText: processedTextForTts,
               chapterTitle: chapter.title,
@@ -2153,7 +2222,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
         const failure = classifyAudiobookFailure(error, { provider: ttsProvider, model: typeof settings.ttsModel === 'string' ? settings.ttsModel : creds?.adminRecord?.defaultModel ?? undefined,
           stage: 'tts_recording', chapterIndex: chapter.index });
         if (failure.failureCategory === 'provider_transient' || isGeminiTtsQuotaExhaustedError(error)) {
-          if (nc) await nc.close();
+          if (natsHolder.nc) await natsHolder.nc.close();
           await deferProviderFailure(job, { ...failure, failureCategory: 'provider_transient',
             retryAfterMs: error instanceof GeminiTtsQuotaExhaustedError ? error.retryAfterMs : failure.retryAfterMs });
           return;
@@ -2243,7 +2312,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
       } catch (insertErr: unknown) {
         if (insertErr instanceof Error && insertErr.message.includes('FOREIGN KEY')) {
           serverLogger.info({ event: 'audiobook.queue.aborted', jobId: job.id }, 'Audiobook deleted during chapter generation, aborting.');
-          if (nc) await nc.close();
+          if (natsHolder.nc) await natsHolder.nc.close();
           await db.delete(audiobookJobs).where(eq(audiobookJobs.id, job.id)).catch(() => {});
           return;
         }
@@ -2257,7 +2326,7 @@ async function processSingleAudiobookJobWithRecovery(job: typeof audiobookJobs.$
       await updateProgress(Math.floor((processedLength / totalLength) * 100));
     }
 
-    if (nc) await nc.close();
+    if (natsHolder.nc) await natsHolder.nc.close();
 
     const { missingChapterIndexes, activeReviewChapterIndexes } = await readAudiobookCompleteness(bookId, userId, testNamespace);
     await updateClaimedAudiobookJob(job.id, 'running', {

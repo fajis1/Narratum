@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Button, Input, Select, Card } from '@/components/ui';
 import { KeyIcon } from '@/components/icons/Icons';
+import { McpSetupCommands } from '@/components/McpSetupCommands';
 import toast from 'react-hot-toast';
 
 interface ApiKeyItem {
@@ -102,7 +103,7 @@ export function ApiKeysManagementPanel() {
           API & Automation Keys
         </h3>
         <p className="text-xs text-soft mt-1">
-          Generate Bearer tokens to upload documents headlessly from automated scripts (Logos export pipelines, cURL, Python).
+          Generate Bearer tokens to connect Codex or Antigravity via MCP, or to upload documents headlessly from automated scripts (Logos export pipelines, cURL, Python).
         </p>
       </div>
 
@@ -210,6 +211,8 @@ export function ApiKeysManagementPanel() {
           </div>
         )}
       </div>
+
+      <McpSetupCommands apiKey={newlyCreatedKey} defaultOpen={Boolean(newlyCreatedKey)} />
 
       <div className="p-3 rounded-lg border border-line bg-surface text-xs text-soft space-y-1">
         <p className="font-semibold text-foreground">💡 How to use with cURL:</p>

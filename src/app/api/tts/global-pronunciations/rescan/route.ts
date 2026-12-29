@@ -1,3 +1,4 @@
+import { runTextAiWithMcpFallback } from '@/lib/server/mcp/text-ai-router';
 import { NextRequest, NextResponse } from 'next/server';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '@/db';
@@ -141,9 +142,10 @@ export async function POST(req: NextRequest) {
     const profiles = await readSmartAudioProfilesDocument(ctxOrRes.userId);
     const profile = findSmartAudioProfileById(profiles, profiles.selectedProfileId);
     const apiKey = (profile?.geminiApiKey || '').trim();
-    if (!apiKey) {
+    const hasApiFallback = Boolean(apiKey || profile?.backupGeminiApiKey?.trim());
+    if (!hasApiFallback && !profile?.useMcpAgent) {
       return NextResponse.json({
-        error: 'Configure the primary Gemini key in the selected Smart Audio profile before rescanning.',
+        error: 'Configure the primary Gemini key or enable an MCP agent in the selected Smart Audio profile before rescanning.',
       }, { status: 400 });
     }
     const model = resolvePronunciationAiModel(profile);
@@ -183,21 +185,30 @@ Return JSON only as {"word":["/best/","/choice2/","/choice3/","/choice4/","/choi
 
 Suspect entries:
 ${JSON.stringify(candidateBatch)}`;
-      const { response } = await fetchGeminiWithRateLimitFallback({
-        primaryApiKey: apiKey,
-        backupApiKey: profile?.backupGeminiApiKey,
-        requestedModel: model,
-        request: (requestApiKey, requestModel) => fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || model)}:generateContent?key=${encodeURIComponent(requestApiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: { responseMimeType: 'application/json' },
-            }),
-          },
-        ),
+      const { response } = await runTextAiWithMcpFallback({
+        userId: ctxOrRes.userId,
+        profile,
+        taskType: 'global_pronunciation_rescan',
+        prompt,
+        responseMimeType: 'application/json',
+        metadata: { candidateCount: candidateBatch.length },
+        hasApiFallback,
+        runApiFallback: () => fetchGeminiWithRateLimitFallback({
+          primaryApiKey: apiKey,
+          backupApiKey: profile?.backupGeminiApiKey,
+          requestedModel: model,
+          request: (requestApiKey, requestModel) => fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || model)}:generateContent?key=${encodeURIComponent(requestApiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { responseMimeType: 'application/json' },
+              }),
+            },
+          ),
+        }),
       });
       if (!response.ok) {
         return NextResponse.json({

@@ -1,3 +1,4 @@
+import { runTextAiWithMcpFallback } from '@/lib/server/mcp/text-ai-router';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -57,6 +58,7 @@ export async function recoveryDictionary(surface: string, language: 'koine_greek
 }
 
 export async function proposeSourceRecovery(input: {
+  userId?: string;
   analysis: SourceRecoveryAnalysis; groupId: string; profile: SmartAudioProfile;
   globalPronunciations: Record<string, string>; namespace?: string | null; signal?: AbortSignal; useBackupKey?: boolean;
 }, dependencies: { renderPages?: typeof renderRecoveryPages; dictionary?: typeof recoveryDictionary } = {}): Promise<SourceRecoveryAnalysis> {
@@ -100,49 +102,65 @@ Occurrences: ${JSON.stringify(pending.map((item) => ({ id: item.id, page: item.p
 Other group contexts (pattern evidence only): ${JSON.stringify(group.slice(0, 75).map((item) => ({ page: item.pdfPage, context: item.before + item.surface + item.after })))}`;
     stage = 'gemini_request';
     failureReason = 'Gemini request failed. Check provider availability and retry this group.';
-    const response = await fetchGeminiWithRateLimitFallback({ primaryApiKey: input.useBackupKey ? '' : profile.geminiApiKey || '',
-      backupApiKey: profile.backupGeminiApiKey, requestedModel, fallbackModels: configuration.fallbackModels,
-      // Each user-triggered six-occurrence batch gets bounded transient retry
-      // and model/key fallback using Narratum's shared provider cooldown.
-      maxAttempts: 1, maxOverloadAttempts: 1, maxRecoveryRequests: 6,
-      retryRequestTimeouts: true, retryRateLimitedModels: true, stopOnPermanentFailure: true,
-      initialDelayMs: 1000, maxRecoveryDelayMs: 8000, maxImmediateRetryAfterMs: 10_000, signal: input.signal,
-      onAttempt: (entry) => {
-        const previous = attempts.at(-1);
-        if (previous) previous.fallbackAttempted = previous.model !== entry.model || previous.keyRole !== entry.keyRole;
-        attempts.push({ ...entry, requestedModel, stage: entry.errorCategory === 'timeout' ? 'gemini_timeout' : 'gemini_request', fallbackAttempted: false });
-        usedBackup = entry.keyRole === 'backup';
-        model = entry.model || requestedModel;
-        retryable = entry.retryable;
-        retryAfterMs = entry.retryAfterMs;
-      },
-      request: async (apiKey, requestModel) => {
-        attempted = true;
-        const deadline = AbortSignal.timeout(20_000);
-        let httpResponse: Response | undefined;
-        try {
-          httpResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || requestedModel)}:generateContent`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          signal: input.signal ? AbortSignal.any([input.signal, deadline]) : deadline,
-          body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }, ...images.flatMap((image) => [
-          { text: `PDF page ${image.page}${image.kind === 'crop' ? ` text-block context crop for occurrence ${image.occurrenceId || 'unknown'}; crop is not a word-tight target box` : ' full-page context'}` },
-          { inlineData: { mimeType: 'image/png', data: image.data } },
-          ])] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 4096 } }),
-          });
-          // Fetch resolves on headers. Drain the body inside the same deadline so
-          // a stalled stream receives transport/timeout failover, not JSON rejection.
-          const body = await httpResponse.text();
-          return new Response(body || null, { status: httpResponse.status, headers: httpResponse.headers });
-        } catch (error) {
-          if (deadline.aborted && !input.signal?.aborted) {
-            const timeout = new Error('Gemini request deadline exceeded.', { cause: error });
-            timeout.name = 'TimeoutError';
-            throw Object.assign(timeout, { httpStatus: httpResponse?.status });
+    const hasRecoveryApiKey = Boolean((!input.useBackupKey && profile.geminiApiKey?.trim()) || profile.backupGeminiApiKey?.trim());
+    const response = await runTextAiWithMcpFallback({
+      userId: input.userId,
+      profile,
+      taskType: 'source_recovery',
+      prompt,
+      responseMimeType: 'application/json',
+      attachments: images.map((image) => ({
+        label: `PDF page ${image.page}${image.kind === 'crop' ? ` text-block context crop for occurrence ${image.occurrenceId || 'unknown'}` : ' full-page context'}`,
+        mimeType: 'image/png',
+        data: image.data,
+      })),
+      metadata: { groupId, occurrenceCount: pending.length },
+      signal: input.signal,
+      hasApiFallback: hasRecoveryApiKey,
+      runApiFallback: () => fetchGeminiWithRateLimitFallback({ primaryApiKey: input.useBackupKey ? '' : profile.geminiApiKey || '',
+        backupApiKey: profile.backupGeminiApiKey, requestedModel, fallbackModels: configuration.fallbackModels,
+        // Each user-triggered six-occurrence batch gets bounded transient retry
+        // and model/key fallback using Narratum's shared provider cooldown.
+        maxAttempts: 1, maxOverloadAttempts: 1, maxRecoveryRequests: 6,
+        retryRequestTimeouts: true, retryRateLimitedModels: true, stopOnPermanentFailure: true,
+        initialDelayMs: 1000, maxRecoveryDelayMs: 8000, maxImmediateRetryAfterMs: 10_000, signal: input.signal,
+        onAttempt: (entry) => {
+          const previous = attempts.at(-1);
+          if (previous) previous.fallbackAttempted = previous.model !== entry.model || previous.keyRole !== entry.keyRole;
+          attempts.push({ ...entry, requestedModel, stage: entry.errorCategory === 'timeout' ? 'gemini_timeout' : 'gemini_request', fallbackAttempted: false });
+          usedBackup = entry.keyRole === 'backup';
+          model = entry.model || requestedModel;
+          retryable = entry.retryable;
+          retryAfterMs = entry.retryAfterMs;
+        },
+        request: async (apiKey, requestModel) => {
+          attempted = true;
+          const deadline = AbortSignal.timeout(20_000);
+          let httpResponse: Response | undefined;
+          try {
+            httpResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || requestedModel)}:generateContent`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            signal: input.signal ? AbortSignal.any([input.signal, deadline]) : deadline,
+            body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }, ...images.flatMap((image) => [
+            { text: `PDF page ${image.page}${image.kind === 'crop' ? ` text-block context crop for occurrence ${image.occurrenceId || 'unknown'}; crop is not a word-tight target box` : ' full-page context'}` },
+            { inlineData: { mimeType: 'image/png', data: image.data } },
+            ])] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 4096 } }),
+            });
+            // Fetch resolves on headers. Drain the body inside the same deadline so
+            // a stalled stream receives transport/timeout failover, not JSON rejection.
+            const body = await httpResponse.text();
+            return new Response(body || null, { status: httpResponse.status, headers: httpResponse.headers });
+          } catch (error) {
+            if (deadline.aborted && !input.signal?.aborted) {
+              const timeout = new Error('Gemini request deadline exceeded.', { cause: error });
+              timeout.name = 'TimeoutError';
+              throw Object.assign(timeout, { httpStatus: httpResponse?.status });
+            }
+            if (error instanceof Error && httpResponse) Object.assign(error, { httpStatus: httpResponse.status });
+            throw error;
           }
-          if (error instanceof Error && httpResponse) Object.assign(error, { httpStatus: httpResponse.status });
-          throw error;
-        }
-      } });
+        } }),
+    });
     // Test adapters and older callers may not emit onAttempt; the response is
     // still proof that an HTTP request occurred.
     attempted = true;

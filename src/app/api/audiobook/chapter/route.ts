@@ -1,3 +1,4 @@
+import { runMultiVoiceAssignViaMcp, runSmartAudioCleanupViaMcp } from '@/lib/server/mcp/smart-audio-cleanup';
 import { persistAudiobookChapter } from '@/lib/server/audiobooks/chapter-record';
 import { sourceRecoveryPronunciations, assertRecoveredReadings } from '@/lib/shared/source-recovery';
 import type { SourceRecoverySnapshot } from '@/types/source-recovery';
@@ -778,6 +779,7 @@ export async function POST(request: NextRequest) {
             }
           }
           bookLexicon = await resolveSmartAudioBookLexicon({
+            userId: storageUserId,
             profile: selectedProfile,
             candidates: collectSmartAudioTermCandidates(
               [data.text],
@@ -806,16 +808,24 @@ export async function POST(request: NextRequest) {
             },
           });
         }
-        let smartAudioConnection: Awaited<ReturnType<typeof connect>> | null = null;
+        const chapterNats: { nc: Awaited<ReturnType<typeof connect>> | null; sc: ReturnType<typeof StringCodec> | null } = { nc: null, sc: null };
+        const ensureChapterNats = async () => {
+          if (chapterNats.nc && chapterNats.sc) {
+            return { nc: chapterNats.nc, sc: chapterNats.sc };
+          }
+          const natsUrl = process.env.NATS_URL || "nats://127.0.0.1:4222";
+          chapterNats.nc = await connect({ servers: natsUrl });
+          chapterNats.sc = StringCodec();
+          return { nc: chapterNats.nc!, sc: chapterNats.sc! };
+        };
         try {
           serverLogger.info(
             { event: 'audiobook.chapter.smart_audio.enabled', bookId, smartAudioProfileId: selectedProfile?.id },
-            'Smart Audio Toggle is ON. Triggering Python Gemini worker...'
+            'Smart Audio Toggle is ON. Triggering cleanup worker...'
           );
-          const natsUrl = process.env.NATS_URL || "nats://127.0.0.1:4222";
-          smartAudioConnection = await connect({ servers: natsUrl });
-          const nc = smartAudioConnection;
-          const sc = StringCodec();
+          if (!selectedProfile?.useMcpAgent) {
+            await ensureChapterNats();
+          }
           
           let finalPronunciations = filterKokoroCompatiblePronunciationRecord(
             selectedProfile?.pronunciations || {},
@@ -899,9 +909,6 @@ export async function POST(request: NextRequest) {
             : isScholarLikeMode
               ? SCHOLAR_NATS_SUBJECT
               : SMART_AUDIO_NATS_SUBJECT;
-          const msg = await nc.request(targetSubject, sc.encode(payload), {
-            timeout: resolveSmartAudioNatsTimeoutMs(selectedProfile?.workerMode),
-          });
           const applyAuthoritativeBookTags = (value: unknown): unknown => {
             if (
               selectedProfile?.workerMode === MULTI_VOICE_WORKER_MODE
@@ -920,13 +927,76 @@ export async function POST(request: NextRequest) {
               }),
             };
           };
-          let workerResult = applyAuthoritativeBookTags(JSON.parse(sc.decode(msg.data))) as Record<string, unknown>;
+          const hasChapterApiFallback = Boolean(geminiApiKey || selectedProfile?.backupGeminiApiKey?.trim());
+          const useChapterMcp = Boolean(selectedProfile?.useMcpAgent === true);
+          const requestChapterCleanup = async (
+            overrideFeedback?: Parameters<typeof buildSmartAudioValidationRepairPayload>[2],
+            overrideRejected?: unknown,
+          ): Promise<Record<string, unknown>> => {
+            if (useChapterMcp && selectedProfile) {
+              try {
+                const mcpRes = selectedProfile.workerMode === MULTI_VOICE_WORKER_MODE
+                  ? await runMultiVoiceAssignViaMcp({
+                      userId: storageUserId,
+                      profile: selectedProfile,
+                      hasApiFallback: selectedProfile.mcpFallbackToApi !== false && hasChapterApiFallback,
+                      rawText: enrichedText,
+                      characters: multiVoiceCast,
+                      continuityState: 'Beginning of selected chapter.',
+                      pronunciations: finalPronunciations,
+                      pronunciationPrompt: buildKokoroPronunciationInstructions(selectedProfile),
+                      finalCleanupRules: FINAL_SMART_AUDIO_PRONUNCIATION_CHECK,
+                      validationFeedback: overrideFeedback ? (overrideFeedback instanceof Error ? overrideFeedback.message : String(overrideFeedback)) : undefined,
+                      rejectedOutput: overrideRejected !== undefined ? (typeof overrideRejected === 'string' ? overrideRejected : JSON.stringify(overrideRejected)) : undefined,
+                      metadata: { bookId, chapterIndex },
+                      signal: request.signal,
+                    })
+                  : await runSmartAudioCleanupViaMcp({
+                      userId: storageUserId,
+                      profile: selectedProfile,
+                      hasApiFallback: selectedProfile.mcpFallbackToApi !== false && hasChapterApiFallback,
+                      rawText: enrichedText,
+                      prompt: buildSmartAudioCleanupPrompt(selectedProfile.customTtsPrompt),
+                      pronunciationPrompt: buildKokoroPronunciationInstructions(selectedProfile),
+                      finalCleanupRules: FINAL_SMART_AUDIO_PRONUNCIATION_CHECK,
+                      validationFeedback: overrideFeedback ? (overrideFeedback instanceof Error ? overrideFeedback.message : String(overrideFeedback)) : undefined,
+                      rejectedOutput: overrideRejected !== undefined ? (typeof overrideRejected === 'string' ? overrideRejected : JSON.stringify(overrideRejected)) : undefined,
+                      pronunciations: finalPronunciations,
+                      abbreviations: selectedProfile.abbreviations || {},
+                      books: selectedProfile.books || {},
+                      metadata: { bookId, chapterIndex },
+                      signal: request.signal,
+                    });
+                return applyAuthoritativeBookTags(mcpRes) as Record<string, unknown>;
+              } catch (mcpErr) {
+                serverLogger.warn({
+                  event: 'audiobook.chapter.smart_audio.mcp_failed',
+                  bookId,
+                  chapterIndex,
+                  error: mcpErr instanceof Error ? mcpErr.message : String(mcpErr),
+                  willFallback: selectedProfile.mcpFallbackToApi !== false && hasChapterApiFallback,
+                }, 'MCP Smart Audio cleanup failed in chapter route');
+                if (selectedProfile.mcpFallbackToApi === false || !hasChapterApiFallback) {
+                  throw mcpErr;
+                }
+              }
+            }
+            const natsConn = await ensureChapterNats();
+            const reqPayload = overrideFeedback && overrideRejected
+              ? buildSmartAudioValidationRepairPayload(payload, overrideRejected, overrideFeedback)
+              : payload;
+            const natsMsg = await natsConn.nc.request(targetSubject, natsConn.sc.encode(reqPayload), {
+              timeout: resolveSmartAudioNatsTimeoutMs(selectedProfile?.workerMode),
+            });
+            return applyAuthoritativeBookTags(JSON.parse(natsConn.sc.decode(natsMsg.data))) as Record<string, unknown>;
+          };
+          let workerResult = await requestChapterCleanup();
 
           if (workerResult.status === "success") {
             const recovery = await resolveSmartAudioWithValidationRecovery({
               initialResult: workerResult,
               targetedRepair: selectedProfile ? candidate => repairSmartAudioWorkerPronunciations(candidate, {
-                profile: selectedProfile, sourceText: data.text, dictionary: authoritativePronunciations, signal: request.signal,
+                userId: storageUserId, profile: selectedProfile, sourceText: data.text, dictionary: authoritativePronunciations, signal: request.signal,
               }) : undefined,
               authoritativePronunciations,
               onUnrecoverable: async (rejected, errors) => {
@@ -962,16 +1032,20 @@ export async function POST(request: NextRequest) {
                   repairModel,
                   error: errorToLog(validationError),
                 }, 'Smart Audio output failed validation; requesting one correction with the quality-repair model.');
-                const repairMessage = await nc.request(
+                if (useChapterMcp) {
+                  return await requestChapterCleanup(validationError, rejectedResult);
+                }
+                const natsConn = await ensureChapterNats();
+                const repairMessage = await natsConn.nc.request(
                   targetSubject,
-                  sc.encode(buildSmartAudioValidationRepairPayload(
+                  natsConn.sc.encode(buildSmartAudioValidationRepairPayload(
                     payload,
                     rejectedResult,
                     validationError,
                   )),
                   { timeout: resolveSmartAudioNatsTimeoutMs(selectedProfile?.workerMode) },
                 );
-                return applyAuthoritativeBookTags(JSON.parse(sc.decode(repairMessage.data)));
+                return applyAuthoritativeBookTags(JSON.parse(natsConn.sc.decode(repairMessage.data)));
               },
               sourceFallback: (rejectedResult) => ({
                 ...(rejectedResult && typeof rejectedResult === 'object' && !Array.isArray(rejectedResult)
@@ -1050,8 +1124,8 @@ export async function POST(request: NextRequest) {
           );
           throw new Error('Smart Audio cleanup failed; no audio was generated.', { cause: natsError });
         } finally {
-          if (smartAudioConnection) {
-            await smartAudioConnection.close().catch(() => {});
+          if (chapterNats.nc) {
+            await chapterNats.nc.close().catch(() => {});
           }
         }
     } else {

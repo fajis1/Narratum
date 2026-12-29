@@ -127,6 +127,13 @@
       "when": 1787850693021,
       "tag": "0017_messy_mojo",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798582130488,
+      "tag": "0018_add_mcp_ai_tables",
+      "breakpoints": true
     }
   ]
 }

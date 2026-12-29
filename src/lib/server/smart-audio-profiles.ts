@@ -12,6 +12,11 @@ import {
 } from '@/lib/shared/drama-profile-settings';
 import { serverLogger } from '@/lib/server/logger';
 import {
+  clampMcpClaimTimeoutSec,
+  clampMcpExecutionTimeoutSec,
+  normalizeMcpPreferredAgent,
+} from '@/lib/server/mcp/types';
+import {
   DEFAULT_CLEANUP_AI_MODEL,
   resolveCleanupAiModels,
   resolvePronunciationAiModel,
@@ -103,6 +108,11 @@ export function redactSmartAudioProfileSecrets(profile: SmartAudioProfile): Smar
     pronunciationPromptMode: profile.pronunciationPromptMode,
     customPronunciationPrompt: profile.customPronunciationPrompt,
     workerMode: profile.workerMode,
+    useMcpAgent: profile.useMcpAgent === true,
+    mcpPreferredAgent: normalizeMcpPreferredAgent(profile.mcpPreferredAgent),
+    mcpFallbackToApi: profile.mcpFallbackToApi !== false,
+    mcpClaimTimeoutSec: clampMcpClaimTimeoutSec(profile.mcpClaimTimeoutSec),
+    mcpExecutionTimeoutSec: clampMcpExecutionTimeoutSec(profile.mcpExecutionTimeoutSec),
     geminiApiKeyConfigured: Boolean(profile.geminiApiKey),
     geminiApiKeyLast4: profile.geminiApiKey ? profile.geminiApiKey.slice(-4) : undefined,
     backupGeminiApiKeyConfigured: Boolean(profile.backupGeminiApiKey),
@@ -175,6 +185,19 @@ export function mergeStoredSmartAudioProfileSecrets(
       groqApiKey: suppliedGroqKey || storedProfile?.groqApiKey,
       googleCloudServiceAccountJson: suppliedSaJson || storedProfile?.googleCloudServiceAccountJson,
       dramaCastLibrary: profile.dramaCastLibrary ?? storedProfile?.dramaCastLibrary,
+      useMcpAgent: profile.useMcpAgent !== undefined ? profile.useMcpAgent === true : storedProfile?.useMcpAgent === true,
+      mcpPreferredAgent: profile.mcpPreferredAgent !== undefined
+        ? normalizeMcpPreferredAgent(profile.mcpPreferredAgent)
+        : normalizeMcpPreferredAgent(storedProfile?.mcpPreferredAgent),
+      mcpFallbackToApi: profile.mcpFallbackToApi !== undefined
+        ? profile.mcpFallbackToApi !== false
+        : storedProfile?.mcpFallbackToApi !== false,
+      mcpClaimTimeoutSec: profile.mcpClaimTimeoutSec !== undefined
+        ? clampMcpClaimTimeoutSec(profile.mcpClaimTimeoutSec)
+        : clampMcpClaimTimeoutSec(storedProfile?.mcpClaimTimeoutSec),
+      mcpExecutionTimeoutSec: profile.mcpExecutionTimeoutSec !== undefined
+        ? clampMcpExecutionTimeoutSec(profile.mcpExecutionTimeoutSec)
+        : clampMcpExecutionTimeoutSec(storedProfile?.mcpExecutionTimeoutSec),
     };
   });
 }
@@ -244,6 +267,11 @@ function sanitizeProfile(profile: Partial<SmartAudioProfile> & { id?: string; na
       profile.dramaGeminiTtsSettings || DEFAULT_DRAMA_GEMINI_TTS_SETTINGS,
     ),
     dramaCastLibrary: sanitizeDramaCastLibrary(profile.dramaCastLibrary),
+    useMcpAgent: profile.useMcpAgent === true,
+    mcpPreferredAgent: normalizeMcpPreferredAgent(profile.mcpPreferredAgent),
+    mcpFallbackToApi: profile.mcpFallbackToApi !== false,
+    mcpClaimTimeoutSec: clampMcpClaimTimeoutSec(profile.mcpClaimTimeoutSec),
+    mcpExecutionTimeoutSec: clampMcpExecutionTimeoutSec(profile.mcpExecutionTimeoutSec),
     // Validate and persist provider order; fall back to default if invalid
     providerOrder: (() => {
       const valid: ScanProvider[] = ['gemini_primary', 'gemini_backup', 'groq'];

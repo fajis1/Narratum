@@ -11,7 +11,7 @@
  */
 
 import { db } from '@/db';
-import { documents, audiobooks, userJobEvents, userTtsChars } from '@/db/schema';
+import { documents, audiobooks, userJobEvents, userTtsChars, mcpAiTasks, mcpClients } from '@/db/schema';
 import * as authSchemaSqlite from '@/db/schema_auth_sqlite';
 import * as authSchemaPostgres from '@/db/schema_auth_postgres';
 import { eq } from 'drizzle-orm';
@@ -146,6 +146,8 @@ export async function deleteUserStorageData(
     for (const { table, userColumn, step } of [
       { table: userTtsChars, userColumn: userTtsChars.userId, step: 'delete_user_tts_usage_rows' },
       { table: userJobEvents, userColumn: userJobEvents.userId, step: 'delete_user_job_event_rows' },
+      { table: mcpAiTasks, userColumn: mcpAiTasks.userId, step: 'delete_user_mcp_ai_task_rows' },
+      { table: mcpClients, userColumn: mcpClients.userId, step: 'delete_user_mcp_client_rows' },
       { table: authSchema.verification, userColumn: authSchema.verification.value, step: 'delete_user_verification_rows' },
     ]) {
       await database.delete(table).where(eq(userColumn, userId)).catch((error: unknown) => {

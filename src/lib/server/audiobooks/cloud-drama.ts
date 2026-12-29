@@ -1,3 +1,4 @@
+import type { SmartAudioProfile } from '@/types/client';
 import { createDramaSourceSpans, batchDramaSourceSpans } from '@/lib/server/smart-audio/drama-source-spans';
 import { synthesizeWithGeminiTts, type GeminiTtsDiagnostic } from '@/lib/server/smart-audio/gemini-tts-client';
 import type { DramaDirectorSegment } from '@/lib/shared/drama-director-schema';
@@ -30,6 +31,8 @@ export class CloudDramaGenerationError extends Error {
 
 /** Direct and synthesize a cleaned chapter while preserving failed lines for review. */
 export async function generateCloudDramaAudiobook(input: {
+  userId?: string;
+  profile?: SmartAudioProfile;
   cleanedText: string;
   chapterTitle?: string;
   deferProviderFailures?: boolean;
@@ -58,7 +61,7 @@ export async function generateCloudDramaAudiobook(input: {
     apiKey: input.geminiApiKey,
   });
   if (!readiness.ready || !readiness.map) throw new Error('Gemini Drama cast is not ready.')
-  if (!input.geminiApiKey.trim()) throw new Error('A Gemini API key is required for the Drama Director.');
+  if (!input.geminiApiKey.trim() && !(input.directionOnly && input.userId && input.profile?.useMcpAgent)) throw new Error('A Gemini API key is required for the Drama Director and Gemini 3.8 Flash TTS synthesis.');
   const audioSegments: Buffer[] = [];
   const segments: DramaDirectorSegment[] = [];
   const reviewFlags: DramaSynthesisReviewFlag[] = [];
@@ -83,6 +86,7 @@ export async function generateCloudDramaAudiobook(input: {
     if (input.signal?.aborted) throw new Error('ABORTED');
     input.onLifecycle?.('director.start', { batchIndex, model: input.directorModel, sourceByteCount: Buffer.byteLength(sourceText, 'utf8'), sourceSpanCount: sourceSpans.length });
     const rawDirected = prepared ?? await directDramaWithGemini({
+      userId: input.userId, profile: input.profile,
       sourceText, sourceSpans, batchIndex, signal: input.signal,
       onDiagnostic: (fields) => input.onLifecycle?.('director.diagnostic', fields),
       castNames, apiKey: input.geminiApiKey,

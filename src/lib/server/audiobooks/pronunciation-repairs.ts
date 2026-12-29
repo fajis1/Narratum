@@ -182,6 +182,7 @@ async function proposePronunciationRepairInternal(input: RepairInput, diagnostic
   const { profile, dictionary, provenance } = await pronunciationDictionary(input.userId, input.bookId, input.profileId || chapter.profileId);
   secrets.push(profile.geminiApiKey || '', profile.backupGeminiApiKey || '');
   const { proposedText, validPatches, aiIds, unresolved } = await repairPronunciationText({
+    userId: input.userId,
     text: chapter.text, original: chapter.original, profile, dictionary, provenance,
     failedChapterReason: chapter.failed ? chapter.failureError : undefined,
     signal: input.signal, manualPatches: input.manualPatches,

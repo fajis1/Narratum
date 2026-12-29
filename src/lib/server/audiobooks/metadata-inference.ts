@@ -1,3 +1,5 @@
+import { findSmartAudioProfileById } from '@/lib/server/smart-audio-profiles';
+import { runTextAiWithMcpFallback } from '@/lib/server/mcp/text-ai-router';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { audiobooks, documents } from '@/db/schema';
@@ -55,15 +57,16 @@ export async function inferDocumentMetadataWithGemini(
   const evidence = await collectMetadataEvidence({ bookId, userId, namespace, document: doc });
   const sampleText = evidence.sampleText;
 
-  // 3. Resolve Gemini API Key
+  // 3. Resolve Gemini API Key and selected MCP profile
   const runtime = await getRuntimeConfig();
   let primaryKey = (runtime.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
   let backupKey = (process.env.BACKUP_GEMINI_API_KEY || '').trim();
+  let activeProfile = null;
 
-  // Fallback to user Smart Audio profiles if Admin key not configured
-  if (!primaryKey) {
-    try {
-      const profilesDoc = await readSmartAudioProfilesDocument(userId);
+  try {
+    const profilesDoc = await readSmartAudioProfilesDocument(userId);
+    activeProfile = findSmartAudioProfileById(profilesDoc, profilesDoc.selectedProfileId);
+    if (!primaryKey) {
       for (const p of profilesDoc.profiles) {
         if (p.geminiApiKey?.trim()) {
           primaryKey = p.geminiApiKey.trim();
@@ -73,14 +76,15 @@ export async function inferDocumentMetadataWithGemini(
           break;
         }
       }
-    } catch {
-      // ignore profile read errors
     }
+  } catch {
+    // ignore profile read errors
   }
 
-  if (!primaryKey) {
+  const hasApiFallback = Boolean(primaryKey || backupKey);
+  if (!hasApiFallback && !activeProfile?.useMcpAgent) {
     throw new Error(
-      'No Gemini API key is configured. Please enter an Admin Gemini API Key in Admin Settings or set GEMINI_API_KEY.',
+      'No Gemini API key is configured. Please enter an Admin Gemini API Key in Admin Settings, set GEMINI_API_KEY, or enable an MCP agent in Smart Audio Settings.',
     );
   }
 
@@ -136,33 +140,40 @@ export async function inferDocumentMetadataWithGemini(
     'Starting Gemini book metadata inference',
   );
 
-  const { response } = await fetchGeminiWithRateLimitFallback({
-    primaryApiKey: primaryKey,
-    backupApiKey: backupKey || undefined,
-    requestedModel,
-    fallbackModels,
-    request: (apiKey, model) =>
-      fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || requestedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            systemInstruction: {
-              parts: [
-                {
-                  text: 'You are an expert digital librarian and cataloger. Return only valid JSON with clean, accurate title, author, and series metadata.',
-                },
-              ],
-            },
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0.1,
-            },
-          }),
-        },
-      ),
+  const metaSystemInstruction = 'You are an expert digital librarian and cataloger. Return only valid JSON with clean, accurate title, author, and series metadata.';
+  const { response } = await runTextAiWithMcpFallback({
+    userId,
+    profile: activeProfile,
+    taskType: 'metadata_inference',
+    systemInstruction: metaSystemInstruction,
+    prompt: userPrompt,
+    responseMimeType: 'application/json',
+    metadata: { bookId },
+    hasApiFallback,
+    runApiFallback: () => fetchGeminiWithRateLimitFallback({
+      primaryApiKey: primaryKey,
+      backupApiKey: backupKey || undefined,
+      requestedModel,
+      fallbackModels,
+      request: (apiKey, model) =>
+        fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || requestedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              systemInstruction: {
+                parts: [{ text: metaSystemInstruction }],
+              },
+              generationConfig: {
+                responseMimeType: 'application/json',
+                temperature: 0.1,
+              },
+            }),
+          },
+        ),
+    }),
   });
 
   if (!response.ok) {

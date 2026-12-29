@@ -1,3 +1,4 @@
+import { runTextAiWithMcpFallback } from '@/lib/server/mcp/text-ai-router';
 import { scanPronunciationActionError } from '@/lib/server/smart-audio/scan-pronunciation-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuthContext } from '@/lib/server/auth/auth';
@@ -112,8 +113,9 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (!primaryKey && !(useBackupKey && backupKey)) {
-      return NextResponse.json({ error: 'Gemini API key not configured. Please enter your API key in Smart Audio Settings.', canUseBackupKey: Boolean(backupKey) }, { status: 400 });
+    const hasApiFallback = Boolean(primaryKey || backupKey);
+    if (!hasApiFallback && !activeProfile?.useMcpAgent) {
+      return NextResponse.json({ error: 'Gemini API key not configured. Please enter your API key or enable an MCP agent in Smart Audio Settings.', canUseBackupKey: Boolean(backupKey) }, { status: 400 });
     }
 
     const model = (typeof body.model === 'string' && body.model.trim()) || resolvePronunciationAiModel(activeProfile);
@@ -131,22 +133,31 @@ Return a JSON object: { "newChoices": ["/pron1/", "/pron2/", "/pron3/", "/pron4/
 
     const firstKey = useBackupKey && backupKey ? backupKey : primaryKey;
     const secondKey = firstKey === backupKey ? primaryKey : backupKey;
-    const { response: res, usedModel } = await fetchGeminiWithRateLimitFallback({
-      primaryApiKey: firstKey,
-      backupApiKey: secondKey,
-      requestedModel: model,
-      fallbackModels: configuredFallbacks.length > 0 ? configuredFallbacks : undefined,
-      request: (apiKey, requestModel) => fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json' },
-          }),
-        },
-      ),
+    const { response: res, usedModel } = await runTextAiWithMcpFallback({
+      userId,
+      profile: activeProfile,
+      taskType: 'pronunciation_refine',
+      prompt,
+      responseMimeType: 'application/json',
+      metadata: { word },
+      hasApiFallback: Boolean(firstKey || secondKey),
+      runApiFallback: () => fetchGeminiWithRateLimitFallback({
+        primaryApiKey: firstKey,
+        backupApiKey: secondKey,
+        requestedModel: model,
+        fallbackModels: configuredFallbacks.length > 0 ? configuredFallbacks : undefined,
+        request: (apiKey, requestModel) => fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: 'application/json' },
+            }),
+          },
+        ),
+      }),
     });
     const errText = res.ok ? '' : await res.clone().text();
 

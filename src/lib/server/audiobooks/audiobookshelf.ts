@@ -1,3 +1,5 @@
+import { findSmartAudioProfileById } from '@/lib/server/smart-audio-profiles';
+import { runTextAiWithMcpFallback } from '@/lib/server/mcp/text-ai-router';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { audiobooks, audiobookChapters, documents } from '@/db/schema';
@@ -514,16 +516,20 @@ export async function matchAudiobookshelfCandidateWithGemini(
   let primaryKey = (options?.primaryApiKey || runtime.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
   let backupKey = (options?.backupApiKey || process.env.BACKUP_GEMINI_API_KEY || '').trim();
 
-  if (!primaryKey && options?.userId) {
+  let activeProfile = null;
+  if (options?.userId) {
     try {
       const profilesDoc = await readSmartAudioProfilesDocument(options.userId);
-      for (const p of profilesDoc.profiles) {
-        if (p.geminiApiKey?.trim()) {
-          primaryKey = p.geminiApiKey.trim();
-          if (p.backupGeminiApiKey?.trim()) {
-            backupKey = p.backupGeminiApiKey.trim();
+      activeProfile = findSmartAudioProfileById(profilesDoc, profilesDoc.selectedProfileId);
+      if (!primaryKey) {
+        for (const p of profilesDoc.profiles) {
+          if (p.geminiApiKey?.trim()) {
+            primaryKey = p.geminiApiKey.trim();
+            if (p.backupGeminiApiKey?.trim()) {
+              backupKey = p.backupGeminiApiKey.trim();
+            }
+            break;
           }
-          break;
         }
       }
     } catch {
@@ -531,8 +537,9 @@ export async function matchAudiobookshelfCandidateWithGemini(
     }
   }
 
-  // If no Gemini key is available, use deterministic matching
-  if (!primaryKey) {
+  const hasApiFallback = Boolean(primaryKey || backupKey);
+  // If no Gemini key and no MCP agent are configured, use deterministic matching
+  if (!hasApiFallback && !activeProfile?.useMcpAgent) {
     serverLogger.info(
       { event: 'audiobookshelf.match.fallback_deterministic', reason: 'No Gemini key available' },
       'Evaluating Audiobookshelf candidates using deterministic matcher',
@@ -571,33 +578,40 @@ export async function matchAudiobookshelfCandidateWithGemini(
   ].join('\n');
 
   try {
-    const { response } = await fetchGeminiWithRateLimitFallback({
-      primaryApiKey: primaryKey,
-      backupApiKey: backupKey || undefined,
-      requestedModel,
-      fallbackModels,
-      request: (apiKey, model) =>
-        fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || requestedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-              systemInstruction: {
-                parts: [
-                  {
-                    text: 'You are an expert digital librarian. Return only valid JSON evaluating candidate Audiobookshelf matches.',
-                  },
-                ],
-              },
-              generationConfig: {
-                responseMimeType: 'application/json',
-                temperature: 0.1,
-              },
-            }),
-          },
-        ),
+    const absSystemInstruction = 'You are an expert digital librarian. Return only valid JSON evaluating candidate Audiobookshelf matches.';
+    const { response } = await runTextAiWithMcpFallback({
+      userId: options?.userId,
+      profile: activeProfile,
+      taskType: 'audiobookshelf_match',
+      systemInstruction: absSystemInstruction,
+      prompt: userPrompt,
+      responseMimeType: 'application/json',
+      metadata: { candidateCount: candidates.length },
+      hasApiFallback,
+      runApiFallback: () => fetchGeminiWithRateLimitFallback({
+        primaryApiKey: primaryKey,
+        backupApiKey: backupKey || undefined,
+        requestedModel,
+        fallbackModels,
+        request: (apiKey, model) =>
+          fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || requestedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+                systemInstruction: {
+                  parts: [{ text: absSystemInstruction }],
+                },
+                generationConfig: {
+                  responseMimeType: 'application/json',
+                  temperature: 0.1,
+                },
+              }),
+            },
+          ),
+      }),
     });
 
     if (!response.ok) {

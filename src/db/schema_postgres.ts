@@ -419,3 +419,43 @@ export const paypalWebhookEvents = pgTable('paypal_webhook_events', {
   index('idx_paypal_webhook_events_payment').on(table.paymentId, table.createdAt),
   index('idx_paypal_webhook_events_capture_status').on(table.captureId, table.status),
 ]);
+
+export const mcpAiTasks = pgTable('mcp_ai_tasks', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  taskType: text('task_type').notNull(),
+  status: text('status').notNull().default('pending'),
+  priority: integer('priority').notNull().default(0),
+  systemInstruction: text('system_instruction'),
+  prompt: text('prompt').notNull(),
+  responseMimeType: text('response_mime_type').notNull().default('text/plain'),
+  responseSchemaJson: text('response_schema_json'),
+  attachmentsJson: text('attachments_json'),
+  metadataJson: text('metadata_json'),
+  claimedBy: text('claimed_by'),
+  claimedAt: bigint('claimed_at', { mode: 'number' }),
+  leaseExpiresAt: bigint('lease_expires_at', { mode: 'number' }),
+  resultText: text('result_text'),
+  modelUsed: text('model_used'),
+  error: text('error'),
+  expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull().default(PG_NOW_MS),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(PG_NOW_MS),
+  completedAt: bigint('completed_at', { mode: 'number' }),
+}, (table) => [
+  index('idx_mcp_ai_tasks_user_status_created').on(table.userId, table.status, table.createdAt),
+  index('idx_mcp_ai_tasks_status_expires').on(table.status, table.expiresAt),
+]);
+
+export const mcpClients = pgTable('mcp_clients', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  clientName: text('client_name').notNull(),
+  agentType: text('agent_type').notNull().default('mcp'),
+  clientVersion: text('client_version'),
+  model: text('model'),
+  lastSeenAt: bigint('last_seen_at', { mode: 'number' }).notNull(),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull().default(PG_NOW_MS),
+}, (table) => [
+  index('idx_mcp_clients_user_last_seen').on(table.userId, table.lastSeenAt),
+]);

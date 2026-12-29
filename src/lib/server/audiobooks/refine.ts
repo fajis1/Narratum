@@ -1,3 +1,4 @@
+import { runTextAiWithMcpFallback } from '@/lib/server/mcp/text-ai-router';
 import { randomUUID } from 'node:crypto';
 
 import { and, eq } from 'drizzle-orm';
@@ -261,45 +262,58 @@ export async function processBatchRefineJob(
           ? prepareScholarBatchRefineText(previousText, scholarPronunciations, { preserveUnresolvedEditorialWords: true })
           : { text: previousText, taggedTerms: [], removedTerms: [] };
 
-        const result = await fetchGeminiWithRateLimitFallback({
-          primaryApiKey: primaryKey,
-          backupApiKey: backupKey,
-          requestedModel: resolvedModel,
-          request: (apiKey, requestModel) => fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || resolvedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ role: 'user', parts: [{ text: `${promptTemplate}\n${preparedInput.text}` }] }],
-                systemInstruction: {
-                  parts: [{
-                    text: 'You are a precise deletion and replacement editor. Preserve every character outside the explicit rule and report concise review metadata.',
-                  }],
-                },
-                generationConfig: {
-                  temperature: 0.1,
-                  responseMimeType: 'application/json',
-                  responseSchema: {
-                    type: 'OBJECT',
-                    required: ['refinedText', 'reviewPriority', 'reviewFlags', 'reviewNote'],
-                    properties: {
-                      refinedText: { type: 'STRING' },
-                      reviewPriority: { type: 'STRING', enum: ['low', 'medium', 'high'] },
-                      reviewFlags: { type: 'ARRAY', items: { type: 'STRING' } },
-                      reviewNote: { type: 'STRING' },
-                    },
+        const refineSystemInstruction = 'You are a precise deletion and replacement editor. Preserve every character outside the explicit rule and report concise review metadata.';
+        const refineSchema = {
+          type: 'OBJECT',
+          required: ['refinedText', 'reviewPriority', 'reviewFlags', 'reviewNote'],
+          properties: {
+            refinedText: { type: 'STRING' },
+            reviewPriority: { type: 'STRING', enum: ['low', 'medium', 'high'] },
+            reviewFlags: { type: 'ARRAY', items: { type: 'STRING' } },
+            reviewNote: { type: 'STRING' },
+          },
+        };
+        const result = await runTextAiWithMcpFallback({
+          userId,
+          profile,
+          taskType: 'batch_refine',
+          systemInstruction: refineSystemInstruction,
+          prompt: `${promptTemplate}\n${preparedInput.text}`,
+          responseMimeType: 'application/json',
+          responseSchema: refineSchema,
+          metadata: { bookId, chapterIndex, runId },
+          hasApiFallback: Boolean(primaryKey || backupKey),
+          runApiFallback: () => fetchGeminiWithRateLimitFallback({
+            primaryApiKey: primaryKey,
+            backupApiKey: backupKey,
+            requestedModel: resolvedModel,
+            request: (apiKey, requestModel) => fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || resolvedModel)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ role: 'user', parts: [{ text: `${promptTemplate}\n${preparedInput.text}` }] }],
+                  systemInstruction: {
+                    parts: [{
+                      text: refineSystemInstruction,
+                    }],
                   },
-                },
-                safetySettings: [
-                  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-                  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-                  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-                  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
-                ],
-              }),
-            },
-          ),
+                  generationConfig: {
+                    temperature: 0.1,
+                    responseMimeType: 'application/json',
+                    responseSchema: refineSchema,
+                  },
+                  safetySettings: [
+                    { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+                    { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+                    { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+                    { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
+                  ],
+                }),
+              },
+            ),
+          }),
         });
 
         const jsonBody = await result.response.json().catch(() => ({}));

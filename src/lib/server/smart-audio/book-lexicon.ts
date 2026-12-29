@@ -1,3 +1,4 @@
+import { runTextAiWithMcpFallback } from '@/lib/server/mcp/text-ai-router';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { documentSettings } from '@/db/schema';
@@ -167,6 +168,7 @@ function normalizePronunciation(value: unknown): string | null {
 }
 
 export async function resolveSmartAudioBookLexicon(input: {
+  userId?: string;
   profile: SmartAudioProfile;
   candidates: SmartAudioTermCandidate[];
   existing?: SmartAudioBookLexicon | null;
@@ -250,7 +252,10 @@ export async function resolveSmartAudioBookLexicon(input: {
     };
   }
   const apiKey = (input.profile.geminiApiKey || '').trim();
-  if (!apiKey) throw new Error('Gemini API key is not configured for the selected Smart Audio profile.');
+  const backupKey = (input.profile.backupGeminiApiKey || '').trim();
+  const hasApiFallback = Boolean(apiKey || backupKey);
+  const useMcp = Boolean(input.userId && input.profile.useMcpAgent === true);
+  if (!hasApiFallback && !useMcp) throw new Error('Gemini API key is not configured for the selected Smart Audio profile.');
   const model = resolvePronunciationAiModel(input.profile);
   let effectiveModel = model;
 
@@ -273,21 +278,30 @@ Return JSON only in this shape:
 Terms:
 ${JSON.stringify(batch)}`;
 
-    const { response, usedModel } = await fetchGeminiWithRateLimitFallback({
-      primaryApiKey: apiKey,
-      backupApiKey: input.profile.backupGeminiApiKey,
-      requestedModel: model,
-      request: (requestApiKey, requestModel) => fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || model)}:generateContent?key=${encodeURIComponent(requestApiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json' },
-          }),
-        },
-      ),
+    const { response, usedModel } = await runTextAiWithMcpFallback({
+      userId: input.userId,
+      profile: input.profile,
+      taskType: 'book_lexicon',
+      prompt,
+      responseMimeType: 'application/json',
+      metadata: { batchSize: batch.length, batchIndex: Math.floor(offset / 15) + 1 },
+      hasApiFallback,
+      runApiFallback: () => fetchGeminiWithRateLimitFallback({
+        primaryApiKey: apiKey,
+        backupApiKey: input.profile.backupGeminiApiKey,
+        requestedModel: model,
+        request: (requestApiKey, requestModel) => fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestModel || model)}:generateContent?key=${encodeURIComponent(requestApiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: 'application/json' },
+            }),
+          },
+        ),
+      }),
     });
     effectiveModel = usedModel || model;
     if (!response.ok) {

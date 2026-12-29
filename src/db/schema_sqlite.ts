@@ -438,3 +438,43 @@ export const paypalWebhookEvents = sqliteTable('paypal_webhook_events', {
   index('idx_paypal_webhook_events_payment').on(table.paymentId, table.createdAt),
   index('idx_paypal_webhook_events_capture_status').on(table.captureId, table.status),
 ]);
+
+export const mcpAiTasks = sqliteTable('mcp_ai_tasks', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  taskType: text('task_type').notNull(),
+  status: text('status').notNull().default('pending'),
+  priority: integer('priority').notNull().default(0),
+  systemInstruction: text('system_instruction'),
+  prompt: text('prompt').notNull(),
+  responseMimeType: text('response_mime_type').notNull().default('text/plain'),
+  responseSchemaJson: text('response_schema_json'),
+  attachmentsJson: text('attachments_json'),
+  metadataJson: text('metadata_json'),
+  claimedBy: text('claimed_by'),
+  claimedAt: integer('claimed_at'),
+  leaseExpiresAt: integer('lease_expires_at'),
+  resultText: text('result_text'),
+  modelUsed: text('model_used'),
+  error: text('error'),
+  expiresAt: integer('expires_at').notNull(),
+  createdAt: integer('created_at').notNull().default(SQLITE_NOW_MS),
+  updatedAt: integer('updated_at').notNull().default(SQLITE_NOW_MS),
+  completedAt: integer('completed_at'),
+}, (table) => [
+  index('idx_mcp_ai_tasks_user_status_created').on(table.userId, table.status, table.createdAt),
+  index('idx_mcp_ai_tasks_status_expires').on(table.status, table.expiresAt),
+]);
+
+export const mcpClients = sqliteTable('mcp_clients', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  clientName: text('client_name').notNull(),
+  agentType: text('agent_type').notNull().default('mcp'),
+  clientVersion: text('client_version'),
+  model: text('model'),
+  lastSeenAt: integer('last_seen_at').notNull(),
+  createdAt: integer('created_at').notNull().default(SQLITE_NOW_MS),
+}, (table) => [
+  index('idx_mcp_clients_user_last_seen').on(table.userId, table.lastSeenAt),
+]);

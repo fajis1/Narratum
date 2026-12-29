@@ -1,3 +1,5 @@
+import { clampMcpClaimTimeoutSec, clampMcpExecutionTimeoutSec, normalizeMcpPreferredAgent } from '@/lib/server/mcp/types';
+import { dispatchMcpTextTask } from '@/lib/server/mcp/queue';
 import { recoverScanRows, sourceRecoverySnapshot } from '@/lib/shared/source-recovery';
 import { registerSourceRecovery, requireOwnedPdf } from '@/lib/server/smart-audio/source-recovery-store';
 import { classifyForeignWordSourceIntegrity, getSupportedSourceScripts, requiresForeignWordSourceRepair, canPromoteForeignWordScanRow } from '@/lib/shared/foreign-word-source-integrity';
@@ -720,7 +722,8 @@ ${JSON.stringify(terms)}`;
               return false;
             });
 
-          if (orderedProviders.length === 0) {
+          const useMcpForScan = Boolean(activeProfile?.useMcpAgent === true);
+          if (orderedProviders.length === 0 && !useMcpForScan) {
             throw new Error('No configured API key matched the selected provider order. Check your Smart Audio Profile settings.');
           }
 
@@ -728,7 +731,46 @@ ${JSON.stringify(terms)}`;
           let lastError: unknown = null;
           let providerSucceeded = false;
 
-          for (const provider of orderedProviders) {
+          if (useMcpForScan && activeProfile) {
+            try {
+              await saveJob({ statusMessage: 'Sending pronunciation batch to connected MCP agent…' });
+              const requestMcpScan = async (requestPrompt: string) => {
+                const mcpRes = await dispatchMcpTextTask({
+                  userId,
+                  taskType: 'foreign_word_scan',
+                  prompt: requestPrompt,
+                  responseMimeType: 'application/json',
+                  responseSchema: GEMINI_FOREIGN_WORD_RESPONSE_JSON_SCHEMA,
+                  metadata: { jobId, documentId, batch: i / chunkSize + 1 },
+                  preferredAgent: normalizeMcpPreferredAgent(activeProfile.mcpPreferredAgent),
+                  claimTimeoutSec: clampMcpClaimTimeoutSec(activeProfile.mcpClaimTimeoutSec),
+                  executionTimeoutSec: clampMcpExecutionTimeoutSec(activeProfile.mcpExecutionTimeoutSec),
+                  hasApiFallback: activeProfile.mcpFallbackToApi !== false && orderedProviders.length > 0,
+                });
+                effectiveModel = mcpRes.modelUsed || 'mcp-agent';
+                const { results } = parseGeminiForeignWordResults(mcpRes.text);
+                return results;
+              };
+              requestGeminiResults = (requestPrompt) => requestMcpScan(requestPrompt);
+              generated = normalizeOcr(await requestMcpScan(prompt), i / chunkSize + 1);
+              providerSucceeded = true;
+              await saveJob({ statusMessage: null });
+            } catch (mcpErr) {
+              lastError = mcpErr;
+              serverLogger.warn({
+                event: 'pdf.scan.mcp.failed',
+                jobId,
+                batch: i / chunkSize + 1,
+                error: mcpErr instanceof Error ? mcpErr.message : String(mcpErr),
+                willFallback: activeProfile.mcpFallbackToApi !== false && orderedProviders.length > 0,
+              }, 'MCP foreign-word scan failed');
+              if (activeProfile.mcpFallbackToApi === false || orderedProviders.length === 0) {
+                throw mcpErr;
+              }
+            }
+          }
+
+          for (const provider of providerSucceeded ? [] : orderedProviders) {
             try {
               if (provider === 'groq') {
                 await saveJob({ statusMessage: `Trying Groq (${orderedProviders.indexOf(provider) + 1}/${orderedProviders.length})…` });

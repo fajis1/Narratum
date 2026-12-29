@@ -1,3 +1,5 @@
+import type { SmartAudioProfile } from '@/types/client';
+import { runTextAiWithMcpFallback } from '@/lib/server/mcp/text-ai-router';
 import { assertDramaSourceSpans, batchDramaSourceSpans, createDramaSourceSpans, type DramaSourceSpan } from './drama-source-spans';
 import { serverLogger } from '@/lib/server/logger';
 import examples from './drama-director-examples.json';
@@ -290,6 +292,8 @@ export function validateDirectedSpanGroups(input: {
 
 /** Gemini generateContent REST transport; server reconstructs all spoken text. */
 export async function directDramaWithGemini(input: {
+  userId?: string;
+  profile?: SmartAudioProfile;
   sourceText: string;
   sourceSpans?: readonly DramaSourceSpan[];
   castNames: readonly string[];
@@ -366,8 +370,22 @@ export async function directDramaWithGemini(input: {
             );
           },
         });
-        let { response } = await requestStructuredOutput();
-        if (response.status === 400 && !legacyStructuredOutput) {
+        const hasDramaApiFallback = Boolean(input.apiKey?.trim() || input.backupApiKey?.trim());
+        const routed = await runTextAiWithMcpFallback({
+          userId: input.userId,
+          profile: input.profile,
+          taskType: 'drama_director',
+          prompt,
+          responseMimeType: 'application/json',
+          responseSchema: buildDramaDirectorResponseSchema(input.castNames, sourceSpans, schemaVariant),
+          metadata: { batchIndex: (input.batchIndex ?? 0) + index, sourceSpanCount: sourceSpans.length },
+          signal: input.signal,
+          hasApiFallback: hasDramaApiFallback,
+          onFallback: (reason) => emit({ failure: 'mcp-fallback', reason }),
+          runApiFallback: requestStructuredOutput,
+        });
+        let response = routed.response;
+        if (routed.provider === 'gemini_api' && response.status === 400 && !legacyStructuredOutput) {
           await captureRejection(response);
           provider = { ...base, attempt, httpStatus: 400, requestedModel: input.model, outputContract: 'responseFormat' };
           emit({ failure: 'provider', contractFallback: 'responseJsonSchema' });
@@ -377,7 +395,7 @@ export async function directDramaWithGemini(input: {
           input.signal?.throwIfAborted();
           ({ response } = await requestStructuredOutput());
         }
-        if (response.status === 400 && schemaVariant === 'full') {
+        if (routed.provider === 'gemini_api' && response.status === 400 && schemaVariant === 'full') {
           await captureRejection(response);
           provider = { ...base, attempt, httpStatus: 400, requestedModel: input.model, outputContract: 'responseJsonSchema' };
           emit({ failure: 'provider', schemaFallback: 'structural' });

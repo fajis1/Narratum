@@ -5,6 +5,7 @@ import { resolveSmartAudioBookLexicon } from './book-lexicon';
 
 /** Resolve only missing document pronunciations; this service has no library writes. */
 export async function resolveSourceRecoveryLexicon(input: {
+  userId?: string;
   snapshot: SourceRecoverySnapshot; profile: SmartAudioProfile; texts: string[];
   knownPronunciations: Record<string, string>;
 }) {
@@ -20,7 +21,7 @@ export async function resolveSourceRecoveryLexicon(input: {
     }];
   });
   if (!candidates.length) return null;
-  const lexicon = await resolveSmartAudioBookLexicon({ profile: input.profile, candidates });
+  const lexicon = await resolveSmartAudioBookLexicon({ userId: input.userId, profile: input.profile, candidates });
   for (const candidate of candidates) {
     const entry = lexicon.entries[candidate.term];
     const pronunciation = normalizeKokoroPronunciationCandidate(candidate.term, entry?.pronunciation);

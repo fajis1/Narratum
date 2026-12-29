@@ -26,6 +26,7 @@ import {
   normalizeDramaGeminiTtsProfileSettings,
   type DramaGeminiTtsProfileSettings,
 } from '@/lib/shared/drama-profile-settings';
+import { McpSetupCommands } from '@/components/McpSetupCommands';
 
 const EMPTY_PROFILE = (): SmartAudioProfile => ({
   id: `profile-${Date.now()}`,
@@ -41,6 +42,11 @@ const EMPTY_PROFILE = (): SmartAudioProfile => ({
   customPronunciationPrompt: '',
   workerMode: 'standard',
   dramaGeminiTtsSettings: { ...DEFAULT_DRAMA_GEMINI_TTS_SETTINGS },
+  useMcpAgent: false,
+  mcpPreferredAgent: 'auto',
+  mcpFallbackToApi: true,
+  mcpClaimTimeoutSec: 30,
+  mcpExecutionTimeoutSec: 300,
 });
 
 const WORKER_MODES = [
@@ -132,6 +138,21 @@ export function SmartAudioSettings() {
   const [maskedGroqKey, setMaskedGroqKey] = useState<string | null>(null);
   const [googleCloudServiceAccountJson, setGoogleCloudServiceAccountJson] = useState('');
   const [providerOrder, setProviderOrder] = useState<Array<'gemini_primary' | 'gemini_backup' | 'groq'>>(['gemini_primary', 'gemini_backup', 'groq']);
+  const [useMcpAgent, setUseMcpAgent] = useState(false);
+  const [mcpPreferredAgent, setMcpPreferredAgent] = useState<'auto' | 'antigravity' | 'codex'>('auto');
+  const [mcpFallbackToApi, setMcpFallbackToApi] = useState(true);
+  const [mcpClaimTimeoutSec, setMcpClaimTimeoutSec] = useState(30);
+  const [mcpExecutionTimeoutSec, setMcpExecutionTimeoutSec] = useState(300);
+  const [mcpStatus, setMcpStatus] = useState<{
+    endpointUrl?: string;
+    bridgeUrl?: string;
+    hasApiKey?: boolean;
+    online?: boolean;
+    clients?: Array<{ clientName: string; agentType: string; online: boolean; lastSeenAt: number }>;
+    taskCounts?: Record<string, number>;
+  } | null>(null);
+  const [mcpTesting, setMcpTesting] = useState(false);
+  const [mcpTestResult, setMcpTestResult] = useState<string | null>(null);
   const [profiles, setProfiles] = useState<SmartAudioProfile[]>([]);
   const [workerMode, setWorkerMode] = useState<'standard' | 'scholar' | 'bibliography-catcher' | 'multi-voice' | 'drama-gemini-tts'>('standard');
   const [dramaGeminiTtsSettings, setDramaGeminiTtsSettings] = useState<DramaGeminiTtsProfileSettings>({ ...DEFAULT_DRAMA_GEMINI_TTS_SETTINGS });
@@ -876,7 +897,47 @@ export function SmartAudioSettings() {
       activeProfile.groqApiKeyLast4,
     ));
     setProviderOrder(activeProfile.providerOrder ?? ['gemini_primary', 'gemini_backup', 'groq']);
+    setUseMcpAgent(activeProfile.useMcpAgent === true);
+    setMcpPreferredAgent(activeProfile.mcpPreferredAgent || 'auto');
+    setMcpFallbackToApi(activeProfile.mcpFallbackToApi !== false);
+    setMcpClaimTimeoutSec(activeProfile.mcpClaimTimeoutSec ?? 30);
+    setMcpExecutionTimeoutSec(activeProfile.mcpExecutionTimeoutSec ?? 300);
   }, [activeProfile]);
+
+  const refreshMcpStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/user/mcp/status');
+      if (res.ok) {
+        const data = await res.json();
+        setMcpStatus(data);
+      }
+    } catch {
+      // ignore status refresh errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMcpStatus();
+  }, [refreshMcpStatus]);
+
+  const handleTestMcp = useCallback(async () => {
+    try {
+      setMcpTesting(true);
+      setMcpTestResult(null);
+      const res = await fetch('/api/user/mcp/test', { method: 'POST' });
+      const data = await res.json();
+      if (data.ok) {
+        setMcpTestResult(`Connected via ${data.claimedBy} (${data.modelUsed}) in ${data.latencyMs}ms: ${data.reply}`);
+      } else {
+        setMcpTestResult(`Test failed (${data.code || 'error'}): ${data.message || data.error || 'No response.'}`);
+      }
+      void refreshMcpStatus();
+    } catch (err) {
+      setMcpTestResult(`Test failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMcpTesting(false);
+    }
+  }, [refreshMcpStatus]);
 
   const buildCurrentProfile = useCallback((): SmartAudioProfile | null => {
     const finalModel = aiModel === 'custom' ? customModelId.trim() : aiModel;
@@ -926,8 +987,13 @@ export function SmartAudioSettings() {
         ? { googleCloudServiceAccountJson: googleCloudServiceAccountJson.trim() }
         : {}),
       providerOrder,
+      useMcpAgent,
+      mcpPreferredAgent,
+      mcpFallbackToApi,
+      mcpClaimTimeoutSec,
+      mcpExecutionTimeoutSec,
     };
-  }, [apiKey, backupApiKey, groqApiKey, googleCloudServiceAccountJson, providerOrder, aiModel, customModelId, fallbackAiModels, customFallbackModelIds, pronunciationAiModel, customPronunciationModelId, pronunciationFallbackAiModels, customPronunciationFallbackModelIds, profileName, selectedProfileId, prompt, abbreviations, pronunciations, books, useGlobalPronunciations, pronunciationPromptMode, customPronunciationPrompt, workerMode, dramaGeminiTtsSettings, activeProfile]);
+  }, [apiKey, backupApiKey, groqApiKey, googleCloudServiceAccountJson, providerOrder, useMcpAgent, mcpPreferredAgent, mcpFallbackToApi, mcpClaimTimeoutSec, mcpExecutionTimeoutSec, aiModel, customModelId, fallbackAiModels, customFallbackModelIds, pronunciationAiModel, customPronunciationModelId, pronunciationFallbackAiModels, customPronunciationFallbackModelIds, profileName, selectedProfileId, prompt, abbreviations, pronunciations, books, useGlobalPronunciations, pronunciationPromptMode, customPronunciationPrompt, workerMode, dramaGeminiTtsSettings, activeProfile]);
 
   // When the user clicks a worker mode card, always switch to the matching
   // preset for that engine. This ensures clicking a card is always a clean
@@ -1593,6 +1659,110 @@ export function SmartAudioSettings() {
               <DramaChapterTitleControls profileId={selectedProfileId} value={dramaGeminiTtsSettings.chapterTitles} onChange={chapterTitles => setDramaGeminiTtsSettings(current => ({ ...current, chapterTitles }))} />
             </div>
           )}
+
+          <div className="space-y-3 rounded-lg border border-accent/30 bg-surface-sunken p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-semibold">MCP Agent Connection (Codex / Antigravity)</h4>
+                <p className="text-xs text-soft">
+                  Route text cleanup, scans, pronunciation repair, and Drama Director planning to your connected Codex or Antigravity account. Google Drama audio synthesis (<code>gemini-3.8-flash-tts</code>) still uses a Gemini API key.
+                </p>
+              </div>
+              <span className={`rounded px-2 py-0.5 text-xs font-medium ${mcpStatus?.online ? 'bg-accent/15 text-foreground' : 'bg-surface text-soft border border-line'}`}>
+                {mcpStatus?.online ? 'Agent Online' : 'Offline'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-6">
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" checked={useMcpAgent} onChange={(e) => setUseMcpAgent(e.target.checked)} />
+                <span>Use connected MCP agent for text AI</span>
+              </label>
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" checked={mcpFallbackToApi} onChange={(e) => setMcpFallbackToApi(e.target.checked)} />
+                <span>Fall back to Gemini/Groq API key if MCP fails</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium">Preferred Agent</span>
+                <select
+                  className="w-full rounded border border-line bg-surface text-foreground p-2 text-sm"
+                  value={mcpPreferredAgent}
+                  onChange={(e) => setMcpPreferredAgent(e.target.value as 'auto' | 'antigravity' | 'codex')}
+                >
+                  <option value="auto">Auto (first connected)</option>
+                  <option value="antigravity">Antigravity (agy)</option>
+                  <option value="codex">Codex</option>
+                </select>
+              </label>
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium">Claim Timeout (sec)</span>
+                <input
+                  type="number"
+                  min={5}
+                  max={300}
+                  className="w-full rounded border border-line bg-surface text-foreground p-2 text-sm"
+                  value={mcpClaimTimeoutSec}
+                  onChange={(e) => setMcpClaimTimeoutSec(Math.max(5, Math.min(300, Number(e.target.value) || 30)))}
+                />
+              </label>
+              <label className="block space-y-1 text-xs">
+                <span className="font-medium">Execution Timeout (sec)</span>
+                <input
+                  type="number"
+                  min={30}
+                  max={900}
+                  className="w-full rounded border border-line bg-surface text-foreground p-2 text-sm"
+                  value={mcpExecutionTimeoutSec}
+                  onChange={(e) => setMcpExecutionTimeoutSec(Math.max(30, Math.min(900, Number(e.target.value) || 300)))}
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => void refreshMcpStatus()}
+                className="rounded border border-line bg-surface px-3 py-1 hover:bg-surface-sunken"
+              >
+                Refresh Status
+              </button>
+              <button
+                type="button"
+                disabled={mcpTesting}
+                onClick={() => void handleTestMcp()}
+                className="rounded bg-accent px-3 py-1 text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {mcpTesting ? 'Waiting for Agent...' : 'Test MCP Connection'}
+              </button>
+              <span className="text-soft">
+                Pending tasks: {mcpStatus?.taskCounts?.pending ?? 0} · Claimed: {mcpStatus?.taskCounts?.claimed ?? 0}
+              </span>
+            </div>
+
+            {mcpStatus?.clients && mcpStatus.clients.length > 0 && (
+              <div className="text-xs text-soft">
+                Last seen clients:{' '}
+                {mcpStatus.clients.slice(0, 3).map((c) => `${c.clientName} (${c.agentType}, ${c.online ? 'online' : 'offline'})`).join(', ')}
+              </div>
+            )}
+
+            {mcpTestResult && (
+              <div className="rounded bg-surface border border-line text-foreground p-2 text-xs font-mono">
+                {mcpTestResult}
+              </div>
+            )}
+
+            {mcpStatus?.hasApiKey === false && (
+              <p className="text-xs text-soft font-medium">
+                Generate a personal API key under Settings → API Keys first to connect your Codex or Antigravity client.
+              </p>
+            )}
+
+            <McpSetupCommands endpointUrl={mcpStatus?.endpointUrl} bridgeUrl={mcpStatus?.bridgeUrl} />
+          </div>
 
           <div className="space-y-2">
             <label className="block text-sm font-semibold">Scan Provider Order</label>

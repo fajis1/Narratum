@@ -1,3 +1,4 @@
+import { runTextAiWithMcpFallback } from '@/lib/server/mcp/text-ai-router';
 import { AudiobookProcessingError, classifyAudiobookFailure } from '@/lib/shared/audiobook-processing-failure';
 import type { SmartAudioProfile } from '@/types/client';
 import { PronunciationRepairError } from './pronunciation-repair-config';
@@ -9,6 +10,7 @@ import { scanPronunciationIssues, applyPronunciationPatches, assertPronunciation
 import { parseVoiceTaggedText } from '@/lib/shared/multi-voice';
 
 export async function repairPronunciationText(input: {
+  userId?: string;
   text: string; original: string; profile: SmartAudioProfile;
   dictionary: Record<string, string>; provenance?: Record<string, string>;
   signal: AbortSignal; manualPatches?: PronunciationPatch[];
@@ -42,7 +44,9 @@ export async function repairPronunciationText(input: {
     diagnostics.requestedModel = selection.aiModel;
     diagnostics.fallbackModels = selection.fallbackModels;
     diagnostics.attempts = [];
-    if (!primaryApiKey && !backupApiKey) throw new AudiobookProcessingError({ failureCategory: 'provider_configuration', provider: 'gemini', stage: 'targeted_pronunciation_repair', model: selection.aiModel });
+    const hasApiFallback = Boolean(primaryApiKey || backupApiKey);
+    const useMcp = Boolean(input.userId && profile.useMcpAgent === true);
+    if (!hasApiFallback && !useMcp) throw new AudiobookProcessingError({ failureCategory: 'provider_configuration', provider: 'gemini', stage: 'targeted_pronunciation_repair', model: selection.aiModel });
     diagnostics.aiRequested = true;
     let pending = unresolved;
     // One correction request, only for unresolved findings. Good patches stay
@@ -53,23 +57,39 @@ export async function repairPronunciationText(input: {
     const signal = AbortSignal.any([input.signal, AbortSignal.timeout(input.durableRetry ? 120_000 : 75 * 60 * 1000)]);
     diagnostics.stage = round ? 'gemini-correction' : 'gemini-request';
     try {
-    const { response, usedModel, usedBackup } = await fetchGeminiWithRateLimitFallback({
-      primaryApiKey, backupApiKey, requestedModel: selection.aiModel, fallbackModels: selection.fallbackModels, signal, maxAttempts: input.durableRetry ? 1 : 3, retryRateLimitedModels: !input.durableRetry, deferTransientFailures: input.durableRetry,
-      request: async (key, model) => {
-        const attempt = { model, keyRole: key === primaryApiKey ? 'primary' : 'backup', status: undefined as number | undefined, round: round + 1, errorDetails: undefined as GeminiErrorDetails | undefined };
-        diagnostics.attempts!.push(attempt);
-        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || resolvePronunciationAiModel(profile))}:generateContent?key=${encodeURIComponent(key)}`, {
-        method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-          systemInstruction: { parts: [{ text: diagnostics.systemInstruction! }] },
-          contents: [{ role: 'user', parts: [{ text: JSON.stringify({ originalSource: input.original, chapterContext: input.text, findings: pending,
-            ...(round ? { validationFeedback: diagnostics.findings?.filter(finding => pending.some(issue => issue.id === finding.id)).map(({ id, reasons }) => ({ id, reasons })) } : {}) }) }] }],
-          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-        }),
-        });
-        attempt.status = response.status;
-        if (!response.ok) attempt.errorDetails = await geminiErrorDetails(response);
-        return response;
-      },
+    const repairPromptPayload = JSON.stringify({
+      originalSource: input.original,
+      chapterContext: input.text,
+      findings: pending,
+      ...(round ? { validationFeedback: diagnostics.findings?.filter(finding => pending.some(issue => issue.id === finding.id)).map(({ id, reasons }) => ({ id, reasons })) } : {}),
+    });
+    const { response, usedModel, usedBackup } = await runTextAiWithMcpFallback({
+      userId: input.userId,
+      profile,
+      taskType: 'pronunciation_repair',
+      systemInstruction: diagnostics.systemInstruction!,
+      prompt: repairPromptPayload,
+      responseMimeType: 'application/json',
+      metadata: { round: round + 1, pendingCount: pending.length },
+      signal,
+      hasApiFallback,
+      runApiFallback: () => fetchGeminiWithRateLimitFallback({
+        primaryApiKey, backupApiKey, requestedModel: selection.aiModel, fallbackModels: selection.fallbackModels, signal, maxAttempts: input.durableRetry ? 1 : 3, retryRateLimitedModels: !input.durableRetry, deferTransientFailures: input.durableRetry,
+        request: async (key, model) => {
+          const attempt = { model, keyRole: key === primaryApiKey ? 'primary' : 'backup', status: undefined as number | undefined, round: round + 1, errorDetails: undefined as GeminiErrorDetails | undefined };
+          diagnostics.attempts!.push(attempt);
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || resolvePronunciationAiModel(profile))}:generateContent?key=${encodeURIComponent(key)}`, {
+          method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+            systemInstruction: { parts: [{ text: diagnostics.systemInstruction! }] },
+            contents: [{ role: 'user', parts: [{ text: repairPromptPayload }] }],
+            generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+          }),
+          });
+          attempt.status = response.status;
+          if (!response.ok) attempt.errorDetails = await geminiErrorDetails(response);
+          return response;
+        },
+      }),
     });
     diagnostics.stage = 'gemini-response';
     diagnostics.httpStatus = response.status;

@@ -161,6 +161,18 @@ export interface SmartAudioProfile {
   googleCloudServiceAccountEmail?: string | null;
   /** Profile-level policy inputs for the drama-gemini-tts Director. */
   dramaGeminiTtsSettings?: DramaGeminiTtsProfileSettings;
+
+  // ── MCP Agent Connection (Codex / Antigravity) ────────────────────────────
+  /** Route text-AI tasks to the user's connected Codex/Antigravity MCP agent. */
+  useMcpAgent?: boolean;
+  /** Preferred agent hint for the optional local companion bridge. */
+  mcpPreferredAgent?: 'auto' | 'antigravity' | 'codex';
+  /** Automatically fall back to configured Gemini/Groq API keys if MCP fails or is offline. */
+  mcpFallbackToApi?: boolean;
+  /** Seconds to wait for an online MCP agent to claim a task before failing over. */
+  mcpClaimTimeoutSec?: number;
+  /** Seconds to wait for a claimed MCP task to finish before failing over. */
+  mcpExecutionTimeoutSec?: number;
 }
 
 

@@ -20,6 +20,7 @@ export class SmartAudioTargetedRepairError extends SmartAudioOutputValidationErr
 /** In-memory repair only. Callers must still validate the complete worker
  * response (including source coverage and speaker identities) before recording. */
 export async function repairSmartAudioWorkerPronunciations(value: unknown, input: {
+  userId?: string;
   profile: SmartAudioProfile; sourceText: string; dictionary: Record<string, string>; signal: AbortSignal;
   onPronunciationCorrections?: (corrections: Record<string, string>) => void | Promise<void>;
 }) {
@@ -34,7 +35,7 @@ export async function repairSmartAudioWorkerPronunciations(value: unknown, input
       stage: 'scan', sourceHash: batchRefineTextHash(text), aiRequested: false };
     let contentValidated = false;
     try {
-      const repaired = await repairPronunciationText({ text, original: input.sourceText, profile: input.profile,
+      const repaired = await repairPronunciationText({ userId: input.userId, text, original: input.sourceText, profile: input.profile,
         dictionary: input.dictionary, signal: input.signal, durableRetry: true,
         resolveAi: async () => ({ primaryApiKey: input.profile.geminiApiKey || '', backupApiKey: input.profile.backupGeminiApiKey || '',
           selection: { aiModel: resolvePronunciationAiModel(input.profile),

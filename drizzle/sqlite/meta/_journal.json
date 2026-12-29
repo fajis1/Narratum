@@ -141,6 +141,13 @@
       "when": 1787850689902,
       "tag": "0019_cooing_blizzard",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1798582127597,
+      "tag": "0020_add_mcp_ai_tables",
+      "breakpoints": true
     }
   ]
 }

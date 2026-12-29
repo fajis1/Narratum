@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
       reserved.recoveryRun = { status: 'paused', batchesCompleted: current.recoveryRun?.batchesCompleted || 0, updatedAt: Date.now() };
       await saveSourceRecovery(auth.userId, reserved, current.revision);
       commitExpectedRevision = reserved.revision;
-      next = await proposeSourceRecovery({ analysis: reserved, groupId: body.groupId, profile, globalPronunciations,
+      next = await proposeSourceRecovery({ userId: auth.userId, analysis: reserved, groupId: body.groupId, profile, globalPronunciations,
         namespace: getOpenReaderTestNamespace(req.headers), signal: req.signal, useBackupKey: body.useBackupKey === true });
       const lastDiagnostic = next.diagnostics.at(-1);
       const providerUnavailable = lastDiagnostic?.outcome === 'provider_error' && lastDiagnostic.retryable !== false;

@@ -85,6 +85,7 @@ COPY --from=app-builder /app/scripts/openreader-entrypoint.mjs ./scripts/openrea
 COPY --from=app-builder /app/scripts/migrate-fs-v2.mjs ./scripts/migrate-fs-v2.mjs
 COPY --from=app-builder /app/scripts/sync-dict-to-git.mjs ./scripts/sync-dict-to-git.mjs
 COPY --from=app-builder /app/scripts/clean-git-pronunciation-library.mjs ./scripts/clean-git-pronunciation-library.mjs
+COPY --from=app-builder /app/scripts/narratum-mcp-bridge.mjs ./scripts/narratum-mcp-bridge.mjs
 COPY --from=app-builder /app/drizzle ./drizzle
 COPY --from=app-builder /app/drizzle.config.pg.ts ./drizzle.config.pg.ts
 COPY --from=app-builder /app/drizzle.config.sqlite.ts ./drizzle.config.sqlite.ts
