@@ -9,6 +9,7 @@ import {
   GEMINI_MODEL_CATALOG_REFRESH_INTERVAL_MS,
   getBuiltinGeminiModelCatalog,
   normalizeWireGeminiModel,
+  shiftFallbackChainForNewPrimary,
   type GeminiModelCatalogSnapshot,
 } from '@/lib/shared/gemini-model-catalog';
 
@@ -178,6 +179,57 @@ describe('bulk Gemini model offer and updates', () => {
 
     expect(data.unrelatedKey).toBe('keep-me');
     expect((data.smartAudioModelUpgradeDecisions as Record<string, string>)[PRONUNCIATION_MODEL_UPGRADE_ID]).toBe('upgrade');
+  });
+
+  test('applies shifted fallback chains while preserving secrets, prompts, and MCP settings', () => {
+    const data = makeSampleData();
+    const doc = data.smartAudioProfiles as {
+      profiles: Array<{
+        id: string;
+        aiModel: string;
+        aiModelFallbacks?: string[];
+        pronunciationAiModel: string;
+        pronunciationAiModelFallbacks?: string[];
+      }>;
+    };
+    doc.profiles[0].aiModelFallbacks = ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite'];
+    doc.profiles[0].pronunciationAiModelFallbacks = ['gemini-3.6-flash', 'gemini-3.5-flash'];
+
+    const result = applyBulkGeminiModelUpdatesToData(data, {
+      catalogVersion: 'ver-shift',
+      now: 1234,
+      updates: [
+        {
+          profileId: 'p1',
+          aiModel: 'gemini-3.5-flash-lite',
+          aiModelFallbacks: shiftFallbackChainForNewPrimary(
+            doc.profiles[0].aiModel,
+            doc.profiles[0].aiModelFallbacks,
+            'gemini-3.5-flash-lite',
+          ),
+          pronunciationAiModel: 'gemini-4.0-flash',
+          pronunciationAiModelFallbacks: shiftFallbackChainForNewPrimary(
+            doc.profiles[0].pronunciationAiModel,
+            doc.profiles[0].pronunciationAiModelFallbacks,
+            'gemini-4.0-flash',
+          ),
+        },
+      ],
+    });
+
+    const p1 = result.document.profiles[0];
+    expect(p1.aiModel).toBe('gemini-3.5-flash-lite');
+    expect(p1.aiModelFallbacks).toEqual(['gemini-3.1-flash-lite', 'gemini-2.5-flash-lite']);
+    expect(p1.pronunciationAiModel).toBe('gemini-4.0-flash');
+    expect(p1.pronunciationAiModelFallbacks).toEqual(['gemini-3.7-flash', 'gemini-3.6-flash']);
+    expect(p1.geminiApiKey).toBe('secret-primary-key');
+    expect(p1.customTtsPrompt).toBe('keep-prompt');
+    expect(p1.pronunciations).toEqual({ Logos: '/loʊɡɒs/' });
+    expect(p1.dramaCastLibrary).toEqual({
+      narrator: { name: 'Narrator', voiceId: 'Kore', savedAt: 123 },
+    });
+    expect(p1.useMcpAgent).toBe(true);
+    expect(p1.mcpPreferredAgent).toBe('codex');
   });
 
   test('rejects invalid model IDs without mutating stored profiles', () => {

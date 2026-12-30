@@ -6,7 +6,7 @@ import { ModalFrame } from '@/components/ui';
 import type { SmartAudioProfile } from '@/types/client';
 import {
   buildGeminiModelSelectOptions,
-  computeAutoFallbackChain,
+  shiftFallbackChainForNewPrimary,
   filterModelsByTier,
   findNewerModelInSameTier,
   GEMINI_MODEL_TIER_META,
@@ -75,6 +75,19 @@ function buildInitialDrafts(profiles: readonly SmartAudioProfile[]): Record<stri
     };
   }
   return drafts;
+}
+
+function computeShiftedDraftFallbacks(
+  origPrimary: string,
+  origFallbacks: readonly string[] | undefined,
+  nextPrimary: string,
+  shouldShiftFallbacks: boolean,
+): string[] | undefined {
+  if (!shouldShiftFallbacks) return undefined;
+  const trimmedNext = nextPrimary.trim();
+  const trimmedOrig = origPrimary.trim();
+  if (!trimmedNext || trimmedNext === trimmedOrig) return undefined;
+  return shiftFallbackChainForNewPrimary(trimmedOrig, origFallbacks, trimmedNext);
 }
 
 function isProfileDirty(profile: SmartAudioProfile, draft: ProfileDraft | undefined): boolean {
@@ -218,30 +231,40 @@ export function GeminiModelUpdateModal({
   ) => {
     const cleanId = targetModelId.trim();
     if (!cleanId || selectedIds.size === 0) return;
-    const nextFallbacks = updateFallbacks
-      ? computeAutoFallbackChain(models, cleanId, { includePreview })
-      : undefined;
 
     setDrafts((current) => {
       const next = { ...current };
       for (const profile of profiles) {
         if (!selectedIds.has(profile.id)) continue;
+        const origPron = profile.pronunciationAiModel || profile.aiModel;
         const prev = next[profile.id] ?? {
           aiModel: profile.aiModel,
-          pronunciationAiModel: profile.pronunciationAiModel || profile.aiModel,
+          pronunciationAiModel: origPron,
         };
+        const nextCleanupFallbacks = computeShiftedDraftFallbacks(
+          profile.aiModel,
+          profile.aiModelFallbacks,
+          cleanId,
+          updateFallbacks,
+        );
+        const nextPronFallbacks = computeShiftedDraftFallbacks(
+          origPron,
+          profile.pronunciationAiModelFallbacks,
+          cleanId,
+          updateFallbacks,
+        );
         next[profile.id] = {
           ...prev,
           ...(scope === 'both' || scope === 'cleanup'
             ? {
               aiModel: cleanId,
-              ...(nextFallbacks !== undefined ? { aiModelFallbacks: nextFallbacks } : {}),
+              aiModelFallbacks: nextCleanupFallbacks,
             }
             : {}),
           ...(scope === 'both' || scope === 'pronunciation'
             ? {
               pronunciationAiModel: cleanId,
-              ...(nextFallbacks !== undefined ? { pronunciationAiModelFallbacks: nextFallbacks } : {}),
+              pronunciationAiModelFallbacks: nextPronFallbacks,
             }
             : {}),
         };
@@ -249,7 +272,7 @@ export function GeminiModelUpdateModal({
       return next;
     });
     setError('');
-  }, [selectedIds, updateFallbacks, models, includePreview, profiles]);
+  }, [selectedIds, updateFallbacks, profiles]);
 
   const applyUpgradeEachInCurrentSort = useCallback(() => {
     if (selectedIds.size === 0) return;
@@ -258,9 +281,10 @@ export function GeminiModelUpdateModal({
       const next = { ...current };
       for (const profile of profiles) {
         if (!selectedIds.has(profile.id)) continue;
+        const origPron = profile.pronunciationAiModel || profile.aiModel;
         const prev = next[profile.id] ?? {
           aiModel: profile.aiModel,
-          pronunciationAiModel: profile.pronunciationAiModel || profile.aiModel,
+          pronunciationAiModel: origPron,
         };
         const newerCleanup = findNewerModelInSameTier(models, prev.aiModel, { includePreview });
         const newerPron = findNewerModelInSameTier(models, prev.pronunciationAiModel, { includePreview });
@@ -271,17 +295,23 @@ export function GeminiModelUpdateModal({
           ...(newerCleanup
             ? {
               aiModel: newerCleanup.id,
-              ...(updateFallbacks
-                ? { aiModelFallbacks: computeAutoFallbackChain(models, newerCleanup.id, { includePreview }) }
-                : {}),
+              aiModelFallbacks: computeShiftedDraftFallbacks(
+                profile.aiModel,
+                profile.aiModelFallbacks,
+                newerCleanup.id,
+                updateFallbacks,
+              ),
             }
             : {}),
           ...(newerPron
             ? {
               pronunciationAiModel: newerPron.id,
-              ...(updateFallbacks
-                ? { pronunciationAiModelFallbacks: computeAutoFallbackChain(models, newerPron.id, { includePreview }) }
-                : {}),
+              pronunciationAiModelFallbacks: computeShiftedDraftFallbacks(
+                origPron,
+                profile.pronunciationAiModelFallbacks,
+                newerPron.id,
+                updateFallbacks,
+              ),
             }
             : {}),
         };
@@ -309,21 +339,28 @@ export function GeminiModelUpdateModal({
         setError('Enter valid Gemini model IDs for both cleanup and pronunciation.');
         return;
       }
-      const cleanupFallbacks = updateFallbacks
-        ? computeAutoFallbackChain(models, cleanup, { includePreview })
-        : undefined;
-      const pronFallbacks = updateFallbacks
-        ? computeAutoFallbackChain(models, pron, { includePreview })
-        : undefined;
       setDrafts((current) => {
         const next = { ...current };
         for (const profile of profiles) {
           if (!selectedIds.has(profile.id)) continue;
+          const origPron = profile.pronunciationAiModel || profile.aiModel;
+          const cleanupFallbacks = computeShiftedDraftFallbacks(
+            profile.aiModel,
+            profile.aiModelFallbacks,
+            cleanup,
+            updateFallbacks,
+          );
+          const pronFallbacks = computeShiftedDraftFallbacks(
+            origPron,
+            profile.pronunciationAiModelFallbacks,
+            pron,
+            updateFallbacks,
+          );
           next[profile.id] = {
             aiModel: cleanup,
-            ...(cleanupFallbacks !== undefined ? { aiModelFallbacks: cleanupFallbacks } : {}),
+            aiModelFallbacks: cleanupFallbacks,
             pronunciationAiModel: pron,
-            ...(pronFallbacks !== undefined ? { pronunciationAiModelFallbacks: pronFallbacks } : {}),
+            pronunciationAiModelFallbacks: pronFallbacks,
           };
         }
         return next;
@@ -353,8 +390,6 @@ export function GeminiModelUpdateModal({
     bulkPrimaryModel,
     bulkCustomPrimary,
     updateFallbacks,
-    models,
-    includePreview,
     profiles,
     applySingleModelToSelected,
   ]);
@@ -721,9 +756,36 @@ export function GeminiModelUpdateModal({
               <input
                 type="checkbox"
                 checked={updateFallbacks}
-                onChange={(event) => setUpdateFallbacks(event.target.checked)}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setUpdateFallbacks(checked);
+                  setDrafts((current) => {
+                    const next = { ...current };
+                    for (const profile of profiles) {
+                      const prev = current[profile.id];
+                      if (!prev) continue;
+                      const origPron = profile.pronunciationAiModel || profile.aiModel;
+                      next[profile.id] = {
+                        ...prev,
+                        aiModelFallbacks: computeShiftedDraftFallbacks(
+                          profile.aiModel,
+                          profile.aiModelFallbacks,
+                          prev.aiModel,
+                          checked,
+                        ),
+                        pronunciationAiModelFallbacks: computeShiftedDraftFallbacks(
+                          origPron,
+                          profile.pronunciationAiModelFallbacks,
+                          prev.pronunciationAiModel,
+                          checked,
+                        ),
+                      };
+                    }
+                    return next;
+                  });
+                }}
               />
-              Also update fallback chains to match selected models
+              Shift previous primary model into fallback slots
             </label>
           </section>
 
@@ -762,6 +824,8 @@ export function GeminiModelUpdateModal({
                     const origPron = profile.pronunciationAiModel || profile.aiModel;
                     const cleanupChanged = draft.aiModel !== profile.aiModel;
                     const pronChanged = draft.pronunciationAiModel !== origPron;
+                    const displayedCleanupFallbacks = draft.aiModelFallbacks ?? profile.aiModelFallbacks ?? [];
+                    const displayedPronFallbacks = draft.pronunciationAiModelFallbacks ?? profile.pronunciationAiModelFallbacks ?? [];
                     const cleanupOptions = allOptions.some((o) => o.id === draft.aiModel)
                       ? allOptions
                       : [{ id: draft.aiModel, name: `${draft.aiModel} (Current)`, tier: 'other' as const, isPreview: false, isNew: false }, ...allOptions];
@@ -803,9 +867,12 @@ export function GeminiModelUpdateModal({
                                 [profile.id]: {
                                   ...(current[profile.id] ?? draft),
                                   aiModel: value,
-                                  ...(updateFallbacks
-                                    ? { aiModelFallbacks: computeAutoFallbackChain(models, value, { includePreview }) }
-                                    : {}),
+                                  aiModelFallbacks: computeShiftedDraftFallbacks(
+                                    profile.aiModel,
+                                    profile.aiModelFallbacks,
+                                    value,
+                                    updateFallbacks,
+                                  ),
                                 },
                               }));
                             }}
@@ -821,9 +888,9 @@ export function GeminiModelUpdateModal({
                               <span className="font-medium text-success">Changed</span>
                             )}
                           </div>
-                          {draft.aiModelFallbacks && (
+                          {(draft.aiModelFallbacks !== undefined || displayedCleanupFallbacks.length > 0) && (
                             <div className="mt-0.5 font-mono text-faint">
-                              Fallbacks: {draft.aiModelFallbacks.join(' → ') || 'none'}
+                              Fallbacks: {displayedCleanupFallbacks.join(' → ') || 'none'}
                             </div>
                           )}
                         </td>
@@ -838,9 +905,12 @@ export function GeminiModelUpdateModal({
                                 [profile.id]: {
                                   ...(current[profile.id] ?? draft),
                                   pronunciationAiModel: value,
-                                  ...(updateFallbacks
-                                    ? { pronunciationAiModelFallbacks: computeAutoFallbackChain(models, value, { includePreview }) }
-                                    : {}),
+                                  pronunciationAiModelFallbacks: computeShiftedDraftFallbacks(
+                                    origPron,
+                                    profile.pronunciationAiModelFallbacks,
+                                    value,
+                                    updateFallbacks,
+                                  ),
                                 },
                               }));
                             }}
@@ -856,9 +926,9 @@ export function GeminiModelUpdateModal({
                               <span className="font-medium text-success">Changed</span>
                             )}
                           </div>
-                          {draft.pronunciationAiModelFallbacks && (
+                          {(draft.pronunciationAiModelFallbacks !== undefined || displayedPronFallbacks.length > 0) && (
                             <div className="mt-0.5 font-mono text-faint">
-                              Fallbacks: {draft.pronunciationAiModelFallbacks.join(' → ') || 'none'}
+                              Fallbacks: {displayedPronFallbacks.join(' → ') || 'none'}
                             </div>
                           )}
                         </td>

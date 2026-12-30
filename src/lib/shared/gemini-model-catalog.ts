@@ -487,12 +487,13 @@ export function buildGeminiModelSelectOptions(
   });
 }
 
-/** Deduplicates and normalizes fallback arrays (excluding primary, max 2 items). */
+/** Deduplicates and normalizes fallback arrays (excluding primary, max `maxFallbacks` items). */
 export function normalizeModelFallbacks(
   primaryModel: string,
   fallbacks: readonly (string | null | undefined)[] | undefined,
+  maxFallbacks = 2,
 ): string[] {
-  if (!fallbacks) return [];
+  if (!fallbacks || maxFallbacks <= 0) return [];
   const primary = primaryModel.trim();
   const seen = new Set<string>(primary ? [primary] : []);
   const result: string[] = [];
@@ -501,7 +502,32 @@ export function normalizeModelFallbacks(
     if (!trimmed || seen.has(trimmed)) continue;
     seen.add(trimmed);
     result.push(trimmed);
-    if (result.length >= 2) break;
+    if (result.length >= maxFallbacks) break;
   }
   return result;
+}
+
+/**
+ * Shifts a generator's fallback chain down by one slot when a new primary
+ * model is selected: the previous primary becomes fallback #1, the previous
+ * fallback #1 becomes fallback #2, etc. (deduplicated, excluding `nextPrimary`,
+ * bounded to `maxFallbacks`, default 2).
+ *
+ * If `nextPrimary` is empty or unchanged from `previousPrimary`, returns the
+ * normalized existing fallback chain without shifting.
+ */
+export function shiftFallbackChainForNewPrimary(
+  previousPrimary: string | null | undefined,
+  previousFallbacks: readonly (string | null | undefined)[] | undefined,
+  nextPrimary: string,
+  maxFallbacks = 2,
+): string[] {
+  const next = nextPrimary.trim();
+  const prev = (previousPrimary ?? '').trim();
+  const existing = normalizeModelFallbacks(prev, previousFallbacks, maxFallbacks);
+  if (!next || next === prev) {
+    return existing;
+  }
+  const candidates = prev ? [prev, ...existing] : existing;
+  return normalizeModelFallbacks(next, candidates, maxFallbacks);
 }

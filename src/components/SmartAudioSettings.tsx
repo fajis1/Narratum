@@ -12,6 +12,7 @@ import { BookPronunciationInspectorModal } from './doclist/BookPronunciationInsp
 import { SmartAudioWizardModal } from './SmartAudioWizardModal';
 import { GeminiModelUpdateModal } from './GeminiModelUpdateModal';
 import { useGeminiModelCatalog } from '@/hooks/useGeminiModelCatalog';
+import { shiftFallbackChainForNewPrimary } from '@/lib/shared/gemini-model-catalog';
 import { PronunciationGuideManager } from './PronunciationGuideManager';
 import {
   DEFAULT_KOKORO_PRONUNCIATION_GUIDANCE,
@@ -29,6 +30,25 @@ import {
   type DramaGeminiTtsProfileSettings,
 } from '@/lib/shared/drama-profile-settings';
 import { McpSetupCommands } from '@/components/McpSetupCommands';
+
+function mapFallbackChainToControls(
+  chain: readonly string[],
+  knownModels: ReadonlyArray<{ id: string }>,
+): { selects: [string, string]; customs: [string, string] } {
+  const selects: [string, string] = ['', ''];
+  const customs: [string, string] = ['', ''];
+  for (let i = 0; i < 2; i += 1) {
+    const id = chain[i]?.trim() || '';
+    if (!id) continue;
+    if (knownModels.some((preset) => preset.id === id)) {
+      selects[i] = id;
+    } else {
+      selects[i] = 'custom';
+      customs[i] = id;
+    }
+  }
+  return { selects, customs };
+}
 
 const EMPTY_PROFILE = (): SmartAudioProfile => ({
   id: `profile-${Date.now()}`,
@@ -1033,6 +1053,50 @@ export function SmartAudioSettings() {
     }
   }, []);
 
+  const handleCleanupModelChange = useCallback((nextValue: string) => {
+    setAiModel(nextValue);
+    if (nextValue === 'custom') return;
+    const prevPrimary = aiModel === 'custom' ? customModelId.trim() : aiModel.trim();
+    const prevFallbacks = [0, 1].map((index) => (
+      fallbackAiModels[index] === 'custom'
+        ? customFallbackModelIds[index].trim()
+        : fallbackAiModels[index].trim()
+    ));
+    if (prevPrimary && nextValue !== prevPrimary) {
+      const shifted = shiftFallbackChainForNewPrimary(prevPrimary, prevFallbacks, nextValue);
+      const mapped = mapFallbackChainToControls(shifted, modelOptionsWithCustom);
+      setFallbackAiModels(mapped.selects);
+      setCustomFallbackModelIds(mapped.customs);
+    }
+    setCustomModelId('');
+  }, [aiModel, customModelId, fallbackAiModels, customFallbackModelIds, modelOptionsWithCustom]);
+
+  const handlePronunciationModelChange = useCallback((nextValue: string) => {
+    setPronunciationAiModel(nextValue);
+    if (nextValue === 'custom') return;
+    const prevPrimary = pronunciationAiModel === 'custom'
+      ? customPronunciationModelId.trim()
+      : pronunciationAiModel.trim();
+    const prevFallbacks = [0, 1].map((index) => (
+      pronunciationFallbackAiModels[index] === 'custom'
+        ? customPronunciationFallbackModelIds[index].trim()
+        : pronunciationFallbackAiModels[index].trim()
+    ));
+    if (prevPrimary && nextValue !== prevPrimary) {
+      const shifted = shiftFallbackChainForNewPrimary(prevPrimary, prevFallbacks, nextValue);
+      const mapped = mapFallbackChainToControls(shifted, modelOptionsWithCustom);
+      setPronunciationFallbackAiModels(mapped.selects);
+      setCustomPronunciationFallbackModelIds(mapped.customs);
+    }
+    setCustomPronunciationModelId('');
+  }, [
+    pronunciationAiModel,
+    customPronunciationModelId,
+    pronunciationFallbackAiModels,
+    customPronunciationFallbackModelIds,
+    modelOptionsWithCustom,
+  ]);
+
   const handleNewProfile = useCallback(() => {
     const profile = EMPTY_PROFILE();
     setProfiles((current) => [profile, ...current]);
@@ -1890,7 +1954,7 @@ export function SmartAudioSettings() {
               <select
                 className="w-full p-2 border rounded bg-gray-50 dark:bg-gray-800 dark:border-gray-700 text-gray-900 dark:text-gray-100 cursor-pointer"
                 value={aiModel}
-                onChange={(e) => setAiModel(e.target.value)}
+                onChange={(e) => handleCleanupModelChange(e.target.value)}
               >
                 {modelOptionsWithCustom.map((model) => (
                   <option key={model.id} value={model.id}>{model.name}</option>
@@ -1959,7 +2023,7 @@ export function SmartAudioSettings() {
               <select
                 className="w-full p-2 border rounded bg-gray-50 dark:bg-gray-800 dark:border-gray-700 text-gray-900 dark:text-gray-100 cursor-pointer"
                 value={pronunciationAiModel}
-                onChange={(e) => setPronunciationAiModel(e.target.value)}
+                onChange={(e) => handlePronunciationModelChange(e.target.value)}
               >
                 {modelOptionsWithCustom.map((model) => (
                   <option key={model.id} value={model.id}>{model.name}</option>

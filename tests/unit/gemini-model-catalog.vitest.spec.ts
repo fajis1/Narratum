@@ -8,6 +8,7 @@ import {
   getBuiltinGeminiModelCatalog,
   getLatestModelForTier,
   normalizeWireGeminiModel,
+  shiftFallbackChainForNewPrimary,
 } from '@/lib/shared/gemini-model-catalog';
 import {
   buildGeminiModelCatalogUrl,
@@ -138,6 +139,24 @@ describe('gemini-model-catalog shared helpers', () => {
     expect(fallbacks).toHaveLength(2);
     expect(fallbacks).not.toContain('gemini-3.8-flash');
     expect(fallbacks).toEqual(['gemini-3.7-flash', 'gemini-3.6-flash']);
+  });
+
+  test('shifts previous primary into fallback slots when selecting a new primary model', () => {
+    // 2 existing fallbacks: old primary becomes #1, old #1 becomes #2, old #2 drops off.
+    expect(shiftFallbackChainForNewPrimary('A', ['B', 'D'], 'C')).toEqual(['A', 'B']);
+    // 1 existing fallback: old primary becomes #1, old #1 shifts to #2.
+    expect(shiftFallbackChainForNewPrimary('A', ['B'], 'C')).toEqual(['A', 'B']);
+    // 0 existing fallbacks: only old primary is added (never invents extra catalog models).
+    expect(shiftFallbackChainForNewPrimary('A', [], 'C')).toEqual(['A']);
+    // Same primary selected: existing fallbacks stay untouched.
+    expect(shiftFallbackChainForNewPrimary('A', ['B', 'D'], 'A')).toEqual(['B', 'D']);
+    // Promoting fallback #1 to primary: deduplicates and preserves old #2.
+    expect(shiftFallbackChainForNewPrimary('A', ['B', 'D'], 'B')).toEqual(['A', 'D']);
+    // Promoting fallback #2 to primary: deduplicates and preserves old #1.
+    expect(shiftFallbackChainForNewPrimary('A', ['B', 'D'], 'D')).toEqual(['A', 'B']);
+    // Empty/unset previous primary: preserves existing fallbacks minus nextPrimary.
+    expect(shiftFallbackChainForNewPrimary('', ['B', 'D'], 'B')).toEqual(['D']);
+    expect(shiftFallbackChainForNewPrimary(undefined, ['B', 'D'], 'C')).toEqual(['B', 'D']);
   });
 });
 
