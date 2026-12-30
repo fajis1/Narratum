@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ModalFrame } from '@/components/ui';
 import { BatchRefineReviewModal } from './BatchRefineReviewModal';
 import type { PronunciationIssue } from '@/lib/shared/pronunciation-issues';
-import { PRESET_MODELS } from '@/components/constants';
+import { useGeminiModelCatalog } from '@/hooks/useGeminiModelCatalog';
 import { readJsonResponse } from '@/lib/client/read-json-response';
 import { v4 as uuidv4 } from 'uuid';
 import { pronunciationRepairStatusLabel, type PronunciationRepairStatus } from '@/lib/shared/pronunciation-repair-status';
@@ -32,6 +32,9 @@ export function PronunciationIssuesModal({ open, onClose, bookId, profileId, onR
   const [config, setConfig] = useState<RepairConfig | null>(null);
   const [recordingVoice, setRecordingVoice] = useState('');
   const [selection, setSelection] = useState({ profileId: profileId || '', aiModel: '', primaryKeyRef: '', backupKeyRef: '' });
+  const { selectOptions: geminiModelOptions } = useGeminiModelCatalog({ enabled: open });
+  const geminiModelOptionsRef = useRef(geminiModelOptions);
+  geminiModelOptionsRef.current = geminiModelOptions;
   const [customModel, setCustomModel] = useState(false);
   const [fallbackModels, setFallbackModels] = useState<string[] | undefined>();
   const effectiveFallbacks = fallbackModels ?? config?.modelFallbacks?.[selection.aiModel] ?? [];
@@ -149,7 +152,7 @@ export function PronunciationIssuesModal({ open, onClose, bookId, profileId, onR
         const profile = value.profiles.find(item => item.id === profileId) || value.profiles.find(item => item.id === value.selectedProfileId) || value.profiles[0];
         if (profile) {
           setSelection({ profileId: profile.id, aiModel: profile.model, primaryKeyRef: profile.primaryKeyRef, backupKeyRef: profile.backupKeyRef });
-          setCustomModel(!PRESET_MODELS.some(model => model.id !== 'custom' && model.id === profile.model));
+          setCustomModel(!geminiModelOptionsRef.current.some(model => model.id === profile.model));
         }
       }).catch(problem => { if (!current.signal.aborted) setError(problem.message); });
     return () => current.abort();
@@ -337,7 +340,7 @@ export function PronunciationIssuesModal({ open, onClose, bookId, profileId, onR
             const profile = config.profiles.find(item => item.id === event.target.value)!;
             setFallbackModels(undefined);
             setSelection({ profileId: profile.id, aiModel: profile.model, primaryKeyRef: profile.primaryKeyRef, backupKeyRef: profile.backupKeyRef });
-            setCustomModel(!PRESET_MODELS.some(model => model.id !== 'custom' && model.id === profile.model));
+            setCustomModel(!geminiModelOptions.some(model => model.id === profile.model));
             setFindings([]); setSelected([]); setDrafts({}); setScanned(false);
           }}>{config.profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
           <label className="block text-sm">AI Model<select aria-label="Repair AI model" value={customModel ? 'custom' : selection.aiModel} onChange={event => {
@@ -346,7 +349,7 @@ export function PronunciationIssuesModal({ open, onClose, bookId, profileId, onR
             setCustomModel(model === 'custom');
             setSelection(previous => ({ ...previous, aiModel: model === 'custom' ? '' : model }));
           }} className="ml-2 rounded border border-line-soft bg-surface p-2">
-            {PRESET_MODELS.filter(model => model.id !== 'custom').map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
+            {geminiModelOptions.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
             <option value="custom">Custom model</option>
           </select></label>
           {[0, 1].map(index => <label key={index} className="block text-sm">Fallback model {index + 1}<select aria-label={`Repair fallback model ${index + 1}`} value={effectiveFallbacks[index] || ''} disabled={index === 1 && !effectiveFallbacks[0]} className="ml-2 rounded border border-line-soft bg-surface p-2" onChange={event => {
@@ -354,7 +357,7 @@ export function PronunciationIssuesModal({ open, onClose, bookId, profileId, onR
             setFallbackModels(index === 0 ? value ? [value, ...effectiveFallbacks.slice(1).filter(model => model !== value)] : [] : [effectiveFallbacks[0], ...(value ? [value] : [])]);
           }}>
             <option value="">None</option>
-            {PRESET_MODELS.filter(model => model.id !== 'custom' && model.id !== selection.aiModel && model.id !== effectiveFallbacks[1 - index]).map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
+            {geminiModelOptions.filter(model => model.id !== selection.aiModel && model.id !== effectiveFallbacks[1 - index]).map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
           </select></label>)}
           <p className="text-xs text-text-soft">Fallbacks are tried in order after rate/quota limits (429), overload, or model-unavailable errors. Recovery pauses double from 4 seconds up to 5 minutes across key/model switches; longer server cooldowns are respected. Retries are bounded, so sustained limits can require resuming later.</p>
           {customModel && <label className="block text-sm">Custom model ID<input aria-label="Custom repair AI model" value={selection.aiModel} onChange={event => setSelection(previous => ({ ...previous, aiModel: event.target.value }))} className="ml-2 rounded border border-line-soft bg-surface p-2" /></label>}

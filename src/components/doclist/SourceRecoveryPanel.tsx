@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SourceRecoveryAnalysis, SourceRecoveryOccurrence, SourceRecoveryConfiguration } from '@/types/source-recovery';
 import { GEMINI_MODEL_FALLBACKS } from '@/lib/shared/smart-audio-models';
-import { PRESET_MODELS } from '@/components/constants';
+import { useGeminiModelCatalog } from '@/hooks/useGeminiModelCatalog';
 
 function sourceRecoveryPriority(entries: SourceRecoveryOccurrence[]) {
   return entries.length * 100
@@ -17,6 +17,7 @@ export function SourceRecoveryPanel({ documentId, refreshToken = 0, applicationS
   const [analysis, setAnalysis] = useState<SourceRecoveryAnalysis | null>(null);
   const [configuration, setConfiguration] = useState<SourceRecoveryConfiguration | null>(null);
   const [ocrModel, setOcrModel] = useState('');
+  const { selectOptions: geminiModelOptions } = useGeminiModelCatalog();
   const [ocrFallbacks, setOcrFallbacks] = useState<string[] | null>(null);
   const [backupNext, setBackupNext] = useState(false);
   const backupNextRef = useRef(false);
@@ -160,13 +161,13 @@ export function SourceRecoveryPanel({ documentId, refreshToken = 0, applicationS
       <p className="text-xs">These controls apply to OCR analysis only. Pre-Scan pronunciation controls are separate. Credentials are resolved from this saved profile on the server.</p>
       <label className="block">OCR Gemini model <select aria-label="OCR Gemini model" className="block w-full rounded border bg-background p-1" value={effectiveModel}
         onChange={(event) => { setOcrModel(event.target.value); setOcrFallbacks(null); }}>
-        {[...new Set([effectiveModel, ...PRESET_MODELS.map((model) => model.id).filter((id) => id.startsWith('gemini-'))])].map((model) => <option key={model} value={model}>{model}</option>)}
+        {[...new Set([effectiveModel, ...geminiModelOptions.map((model) => model.id).filter((id) => id.startsWith('gemini-'))])].map((model) => <option key={model} value={model}>{model}</option>)}
       </select></label>
       {[0, 1].map((index) => <label key={index} className="block">OCR fallback model {index + 1}<select aria-label={`OCR fallback model ${index + 1}`}
         className="block w-full rounded border bg-background p-1" value={effectiveFallbacks[index] || ''}
         onChange={(event) => { const next = [...effectiveFallbacks]; next[index] = event.target.value; setOcrFallbacks(next); }}>
         <option value="">Default fallback sequence</option>
-        {[...new Set([...effectiveFallbacks, ...PRESET_MODELS.map((model) => model.id).filter((id) => id.startsWith('gemini-'))])].filter((model) => model !== effectiveModel).map((model) => <option key={model} value={model}>{model}</option>)}
+        {[...new Set([...effectiveFallbacks, ...geminiModelOptions.map((model) => model.id).filter((id) => id.startsWith('gemini-'))])].filter((model) => model !== effectiveModel).map((model) => <option key={model} value={model}>{model}</option>)}
       </select></label>)}
       <p className="break-words text-xs">Effective sequence: {[effectiveModel, ...effectiveFallbacks].join(' → ')}</p>
       <label className="flex items-start gap-2"><input type="checkbox" checked={backupNext} disabled={busy || !configuration.backupKeyConfigured}

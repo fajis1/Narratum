@@ -5,7 +5,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ModalFrame } from '@/components/ui';
 import toast from 'react-hot-toast';
 import { useTtsPreviewSettings } from '@/hooks/audio/useTtsPreviewSettings';
-import { PRESET_MODELS } from '@/components/constants';
+import { useGeminiModelCatalog } from '@/hooks/useGeminiModelCatalog';
 import { BookPronunciationInspectorModal } from './BookPronunciationInspectorModal';
 import { matchesTransliteratedTerm } from '@/lib/shared/transliteration-search';
 import { FOREIGN_WORD_LANGUAGES, readForeignWordLanguageMetadata } from '@/lib/shared/foreign-word-language';
@@ -80,6 +80,7 @@ export function ScanForeignWordsModal({
   const [feedbackExamples, setFeedbackExamples] = useState<string[]>([]);
   const [pronunciationModel, setPronunciationModel] = useState<string | null>(null);
   const [overrideModel, setOverrideModel] = useState<string>('');
+  const { selectOptions: geminiModelOptions } = useGeminiModelCatalog({ enabled: isOpen });
   const [overrideFallbacks, setOverrideFallbacks] = useState<[string, string]>(['', '']);
   const [showModelConfig, setShowModelConfig] = useState(false);
   const [apiKeyLast4, setApiKeyLast4] = useState<string | null>(null);
@@ -1097,7 +1098,7 @@ export function ScanForeignWordsModal({
                         disabled={loading || scanActive}
                         className="rounded border border-purple-300 bg-white px-1.5 py-0.5 text-[11px] font-mono font-semibold text-purple-900 shadow-sm dark:border-purple-700 dark:bg-gray-800 dark:text-purple-100 cursor-pointer"
                       >
-                        {PRESET_MODELS.filter(m => m.id !== 'custom').map((m) => (
+                        {geminiModelOptions.map((m) => (
                           <option key={m.id} value={m.id}>{m.name}</option>
                         ))}
                       </select>
@@ -1147,7 +1148,7 @@ export function ScanForeignWordsModal({
                           className="rounded border border-purple-300 bg-white px-1 py-0.5 text-[10px] dark:border-purple-700 dark:bg-gray-800"
                         >
                           <option value="">(No Fallback 1)</option>
-                          {PRESET_MODELS.filter(m => m.id !== 'custom' && m.id !== (overrideModel || pronunciationModel)).map((m) => (
+                          {geminiModelOptions.filter((m) => m.id !== (overrideModel || pronunciationModel)).map((m) => (
                             <option key={m.id} value={m.id}>{m.id}</option>
                           ))}
                         </select>
@@ -1160,7 +1161,7 @@ export function ScanForeignWordsModal({
                           className="rounded border border-purple-300 bg-white px-1 py-0.5 text-[10px] dark:border-purple-700 dark:bg-gray-800"
                         >
                           <option value="">(No Fallback 2)</option>
-                          {PRESET_MODELS.filter(m => m.id !== 'custom' && m.id !== (overrideModel || pronunciationModel) && m.id !== overrideFallbacks[0]).map((m) => (
+                          {geminiModelOptions.filter((m) => m.id !== (overrideModel || pronunciationModel) && m.id !== overrideFallbacks[0]).map((m) => (
                             <option key={m.id} value={m.id}>{m.id}</option>
                           ))}
                         </select>

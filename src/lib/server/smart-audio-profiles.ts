@@ -22,6 +22,15 @@ import {
   resolvePronunciationAiModel,
   resolvePronunciationAiModels,
 } from '@/lib/shared/smart-audio-models';
+import {
+  findNewerModelInSameTier,
+  isSafeGeminiModelId,
+  normalizeModelFallbacks,
+  type GeminiGeneratorModelPatch,
+  type GeminiModelCatalogSnapshot,
+  type GeminiModelUpdateOffer,
+  type GeminiProfileModelRecommendation,
+} from '@/lib/shared/gemini-model-catalog';
 import defaultProfilesData from './default_smart_audio_profiles.json';
 
 const configDir = path.join(process.cwd(), 'config');
@@ -477,6 +486,243 @@ export async function savePronunciationModelUpgradeDecision(
     tx.insert(userPreferences).values({ userId, dataJson: serializeDataJson(data) })
       .onConflictDoUpdate({ target: [userPreferences.userId], set: { dataJson: serializeDataJson(data) } }).run();
     return offer;
+  });
+}
+
+export interface GeminiModelCatalogReviewState {
+  lastReviewedCatalogVersion: string | null;
+  lastReviewedAt: number | null;
+  decision: 'applied' | 'dismissed' | null;
+}
+
+export function readGeminiModelCatalogReview(
+  data: Record<string, unknown>,
+): GeminiModelCatalogReviewState {
+  const raw = data.geminiModelCatalogReview;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { lastReviewedCatalogVersion: null, lastReviewedAt: null, decision: null };
+  }
+  const record = raw as Record<string, unknown>;
+  const lastReviewedCatalogVersion = typeof record.lastReviewedCatalogVersion === 'string'
+    && record.lastReviewedCatalogVersion.trim()
+    ? record.lastReviewedCatalogVersion.trim()
+    : null;
+  const lastReviewedAt = typeof record.lastReviewedAt === 'number' && Number.isFinite(record.lastReviewedAt)
+    ? record.lastReviewedAt
+    : null;
+  const decision = record.decision === 'applied' || record.decision === 'dismissed'
+    ? record.decision
+    : null;
+  return { lastReviewedCatalogVersion, lastReviewedAt, decision };
+}
+
+export function buildGeminiModelUpdateOfferFromData(
+  data: Record<string, unknown>,
+  snapshot: GeminiModelCatalogSnapshot,
+): GeminiModelUpdateOffer {
+  const document = profileDocumentFromData(data);
+  const review = readGeminiModelCatalogReview(data);
+  const legacyOffer = buildPronunciationModelUpgradeOffer(data);
+
+  const profileRecommendations: GeminiProfileModelRecommendation[] = document.profiles.map((profile) => {
+    const currentCleanupModel = profile.aiModel || DEFAULT_CLEANUP_AI_MODEL;
+    const currentPronunciationModel = resolvePronunciationAiModel(profile);
+    const newerCleanup = findNewerModelInSameTier(snapshot.models, currentCleanupModel);
+    const newerPronunciation = findNewerModelInSameTier(snapshot.models, currentPronunciationModel);
+    return {
+      profileId: profile.id,
+      profileName: profile.name,
+      workerMode: profile.workerMode || 'standard',
+      currentCleanupModel,
+      recommendedCleanupModel: newerCleanup?.id ?? null,
+      currentPronunciationModel,
+      recommendedPronunciationModel: newerPronunciation?.id ?? null,
+    };
+  });
+
+  const upgradableProfileCount = profileRecommendations.filter(
+    (rec) => rec.recommendedCleanupModel !== null || rec.recommendedPronunciationModel !== null,
+  ).length;
+  const hasReviewedCurrent = review.lastReviewedCatalogVersion === snapshot.catalogVersion;
+  const autoPromptAvailable = !hasReviewedCurrent && (
+    (snapshot.source === 'live' && (snapshot.newlyDiscoveredModelIds.length > 0 || upgradableProfileCount > 0))
+    || legacyOffer.available
+  );
+
+  return {
+    autoPromptAvailable,
+    catalogVersion: snapshot.catalogVersion,
+    source: snapshot.source,
+    upgradableProfileCount,
+    newlyDiscoveredModelIds: snapshot.newlyDiscoveredModelIds,
+    lastReviewedCatalogVersion: review.lastReviewedCatalogVersion,
+    lastReviewedAt: review.lastReviewedAt,
+    legacyUpgradePending: legacyOffer.available,
+    profileRecommendations,
+  };
+}
+
+export function applyBulkGeminiModelUpdatesToData(
+  data: Record<string, unknown>,
+  options: {
+    updates?: readonly GeminiGeneratorModelPatch[];
+    dismissOnly?: boolean;
+    catalogVersion?: string;
+    now?: number;
+  },
+): { updatedProfileCount: number; document: SmartAudioProfilesDocument } {
+  const document = profileDocumentFromData(data);
+  const now = options.now ?? Date.now();
+  let updatedProfileCount = 0;
+
+  if (!options.dismissOnly && Array.isArray(options.updates) && options.updates.length > 0) {
+    // Validate every requested model ID before mutating any profile.
+    const patchById = new Map<string, GeminiGeneratorModelPatch>();
+    for (const patch of options.updates) {
+      const profileId = (patch.profileId || '').trim();
+      if (!profileId) {
+        throw new Error('Each model update must include a valid profileId.');
+      }
+      if (patch.aiModel !== undefined && !isSafeGeminiModelId(patch.aiModel)) {
+        throw new Error(`Invalid cleanup model ID: ${patch.aiModel}`);
+      }
+      if (patch.pronunciationAiModel !== undefined && !isSafeGeminiModelId(patch.pronunciationAiModel)) {
+        throw new Error(`Invalid pronunciation model ID: ${patch.pronunciationAiModel}`);
+      }
+      if (patch.aiModelFallbacks !== undefined) {
+        for (const fallback of patch.aiModelFallbacks) {
+          if (fallback.trim() && !isSafeGeminiModelId(fallback)) {
+            throw new Error(`Invalid cleanup fallback model ID: ${fallback}`);
+          }
+        }
+      }
+      if (patch.pronunciationAiModelFallbacks !== undefined) {
+        for (const fallback of patch.pronunciationAiModelFallbacks) {
+          if (fallback.trim() && !isSafeGeminiModelId(fallback)) {
+            throw new Error(`Invalid pronunciation fallback model ID: ${fallback}`);
+          }
+        }
+      }
+      patchById.set(profileId, patch);
+    }
+
+    const updatedProfiles = document.profiles.map((profile) => {
+      const patch = patchById.get(profile.id);
+      if (!patch) return profile;
+
+      const nextAiModel = patch.aiModel !== undefined
+        ? patch.aiModel.trim()
+        : profile.aiModel;
+      const nextPronModel = patch.pronunciationAiModel !== undefined
+        ? patch.pronunciationAiModel.trim()
+        : profile.pronunciationAiModel;
+      const nextAiFallbacks = patch.aiModelFallbacks !== undefined
+        ? normalizeModelFallbacks(nextAiModel, patch.aiModelFallbacks)
+        : profile.aiModelFallbacks;
+      const nextPronFallbacks = patch.pronunciationAiModelFallbacks !== undefined
+        ? normalizeModelFallbacks(nextPronModel || nextAiModel, patch.pronunciationAiModelFallbacks)
+        : profile.pronunciationAiModelFallbacks;
+
+      const changed = nextAiModel !== profile.aiModel
+        || nextPronModel !== profile.pronunciationAiModel
+        || JSON.stringify(nextAiFallbacks ?? []) !== JSON.stringify(profile.aiModelFallbacks ?? [])
+        || JSON.stringify(nextPronFallbacks ?? []) !== JSON.stringify(profile.pronunciationAiModelFallbacks ?? []);
+      if (changed) updatedProfileCount += 1;
+
+      return {
+        ...profile,
+        aiModel: nextAiModel,
+        ...(patch.aiModelFallbacks !== undefined ? { aiModelFallbacks: nextAiFallbacks } : {}),
+        ...(patch.pronunciationAiModel !== undefined ? { pronunciationAiModel: nextPronModel } : {}),
+        ...(patch.pronunciationAiModelFallbacks !== undefined
+          ? { pronunciationAiModelFallbacks: nextPronFallbacks }
+          : {}),
+      };
+    });
+
+    const nextDocument: SmartAudioProfilesDocument = {
+      selectedProfileId: document.selectedProfileId,
+      profiles: updatedProfiles,
+    };
+    data.smartAudioProfiles = nextDocument;
+  }
+
+  if (options.catalogVersion?.trim()) {
+    data.geminiModelCatalogReview = {
+      lastReviewedCatalogVersion: options.catalogVersion.trim(),
+      lastReviewedAt: now,
+      decision: options.dismissOnly ? 'dismissed' : 'applied',
+    } satisfies GeminiModelCatalogReviewState;
+  }
+
+  // Record legacy 3.7 decision too if unset so users are never double-prompted.
+  const existingDecisions = data.smartAudioModelUpgradeDecisions && typeof data.smartAudioModelUpgradeDecisions === 'object'
+    && !Array.isArray(data.smartAudioModelUpgradeDecisions)
+    ? data.smartAudioModelUpgradeDecisions as Record<string, unknown>
+    : {};
+  if (typeof existingDecisions[PRONUNCIATION_MODEL_UPGRADE_ID] !== 'string') {
+    data.smartAudioModelUpgradeDecisions = {
+      ...existingDecisions,
+      [PRONUNCIATION_MODEL_UPGRADE_ID]: options.dismissOnly ? 'stay' : 'upgrade',
+    };
+  }
+
+  return {
+    updatedProfileCount,
+    document: profileDocumentFromData(data),
+  };
+}
+
+export async function readGeminiModelUpdateOfferForUser(
+  userId: string | null,
+  snapshot: GeminiModelCatalogSnapshot,
+): Promise<GeminiModelUpdateOffer> {
+  if (!userId) return buildGeminiModelUpdateOfferFromData({}, snapshot);
+  const rows = await db.select({ dataJson: userPreferences.dataJson })
+    .from(userPreferences)
+    .where(eq(userPreferences.userId, userId))
+    .limit(1);
+  return buildGeminiModelUpdateOfferFromData(
+    rows.length > 0 ? parseDataJson(rows[0].dataJson) : {},
+    snapshot,
+  );
+}
+
+export async function saveBulkGeminiModelUpdatesForUser(
+  userId: string | null,
+  options: {
+    updates?: readonly GeminiGeneratorModelPatch[];
+    dismissOnly?: boolean;
+    catalogVersion?: string;
+    now?: number;
+  },
+): Promise<{ updatedProfileCount: number; document: SmartAudioProfilesDocument }> {
+  if (!userId) throw new Error('A signed-in user is required to update Gemini models.');
+  const mutate = (rows: Array<{ dataJson: unknown }>) => {
+    const data = rows.length > 0 ? parseDataJson(rows[0].dataJson) : {};
+    const result = applyBulkGeminiModelUpdatesToData(data, options);
+    return { data, result };
+  };
+
+  if (process.env.POSTGRES_URL) {
+    return db.transaction(async (tx: typeof db) => {
+      await lockSmartAudioProfilesRow(tx, userId);
+      const rows = await tx.select({ dataJson: userPreferences.dataJson })
+        .from(userPreferences).where(eq(userPreferences.userId, userId)).limit(1);
+      const { data, result } = mutate(rows);
+      await tx.insert(userPreferences).values({ userId, dataJson: serializeDataJson(data) })
+        .onConflictDoUpdate({ target: [userPreferences.userId], set: { dataJson: serializeDataJson(data) } });
+      return result;
+    });
+  }
+
+  return db.transaction((tx: typeof db) => {
+    const rows = tx.select({ dataJson: userPreferences.dataJson })
+      .from(userPreferences).where(eq(userPreferences.userId, userId)).limit(1).all();
+    const { data, result } = mutate(rows);
+    tx.insert(userPreferences).values({ userId, dataJson: serializeDataJson(data) })
+      .onConflictDoUpdate({ target: [userPreferences.userId], set: { dataJson: serializeDataJson(data) } }).run();
+    return result;
   });
 }
 

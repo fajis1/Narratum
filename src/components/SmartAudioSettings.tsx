@@ -4,12 +4,14 @@
 import { DramaSpeechControls } from '@/components/audiobooks/DramaSpeechControls';
 import { DramaChapterTitleControls } from '@/components/audiobooks/DramaChapterTitleControls';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BASE_ABBREVIATIONS, BASE_BOOKS, PRESET_MODELS, PRESET_PROMPTS } from './constants';
+import { BASE_ABBREVIATIONS, BASE_BOOKS, PRESET_PROMPTS } from './constants';
 import type { SmartAudioProfile } from '@/types/client';
 import { toast } from 'react-hot-toast';
 import { ScanForeignWordsModal } from './doclist/ScanForeignWordsModal';
 import { BookPronunciationInspectorModal } from './doclist/BookPronunciationInspectorModal';
 import { SmartAudioWizardModal } from './SmartAudioWizardModal';
+import { GeminiModelUpdateModal } from './GeminiModelUpdateModal';
+import { useGeminiModelCatalog } from '@/hooks/useGeminiModelCatalog';
 import { PronunciationGuideManager } from './PronunciationGuideManager';
 import {
   DEFAULT_KOKORO_PRONUNCIATION_GUIDANCE,
@@ -212,6 +214,16 @@ export function SmartAudioSettings() {
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
+  const [isModelUpdateModalOpen, setIsModelUpdateModalOpen] = useState(false);
+  const {
+    selectOptionsWithCustom: modelOptionsWithCustom,
+    catalog: geminiModelCatalog,
+    offer: geminiModelOffer,
+    isRefreshing: isRefreshingGeminiModels,
+    refreshNow: refreshGeminiModelsNow,
+  } = useGeminiModelCatalog();
+  const modelOptionsRef = useRef(modelOptionsWithCustom);
+  modelOptionsRef.current = modelOptionsWithCustom;
 
   const handleSaveUniversalSetup = async (config: {
     universalApiKey: string;
@@ -338,6 +350,16 @@ export function SmartAudioSettings() {
 
   useEffect(() => {
     void loadProfiles();
+  }, [loadProfiles]);
+
+  useEffect(() => {
+    const onProfilesUpdated = () => {
+      void loadProfiles();
+    };
+    window.addEventListener('smart-audio-profiles-updated', onProfilesUpdated);
+    return () => {
+      window.removeEventListener('smart-audio-profiles-updated', onProfilesUpdated);
+    };
   }, [loadProfiles]);
 
   const handleRestoreMissingBuiltInProfiles = useCallback(async () => {
@@ -821,30 +843,31 @@ export function SmartAudioSettings() {
     const cleanupModel = activeProfile.aiModel || DEFAULT_CLEANUP_AI_MODEL;
     const cleanupFallbacks = activeProfile.aiModelFallbacks || [];
     const pronunciationModel = activeProfile.pronunciationAiModel || cleanupModel;
-    setAiModel(PRESET_MODELS.some((model) => model.id === cleanupModel) ? cleanupModel : 'custom');
-    setCustomModelId(PRESET_MODELS.some((model) => model.id === cleanupModel) ? '' : cleanupModel);
+    const knownModels = modelOptionsRef.current;
+    setAiModel(knownModels.some((model) => model.id === cleanupModel) ? cleanupModel : 'custom');
+    setCustomModelId(knownModels.some((model) => model.id === cleanupModel) ? '' : cleanupModel);
     setFallbackAiModels([0, 1].map((index) => {
       const model = cleanupFallbacks[index] || '';
-      return !model || PRESET_MODELS.some((preset) => preset.id === model) ? model : 'custom';
+      return !model || knownModels.some((preset) => preset.id === model) ? model : 'custom';
     }) as [string, string]);
     setCustomFallbackModelIds([0, 1].map((index) => {
       const model = cleanupFallbacks[index] || '';
-      return model && !PRESET_MODELS.some((preset) => preset.id === model) ? model : '';
+      return model && !knownModels.some((preset) => preset.id === model) ? model : '';
     }) as [string, string]);
     setPronunciationAiModel(
-      PRESET_MODELS.some((model) => model.id === pronunciationModel) ? pronunciationModel : 'custom',
+      knownModels.some((model) => model.id === pronunciationModel) ? pronunciationModel : 'custom',
     );
     setCustomPronunciationModelId(
-      PRESET_MODELS.some((model) => model.id === pronunciationModel) ? '' : pronunciationModel,
+      knownModels.some((model) => model.id === pronunciationModel) ? '' : pronunciationModel,
     );
     const pronunciationFallbacks = activeProfile.pronunciationAiModelFallbacks || [];
     setPronunciationFallbackAiModels([0, 1].map((index) => {
       const model = pronunciationFallbacks[index] || '';
-      return !model || PRESET_MODELS.some((preset) => preset.id === model) ? model : 'custom';
+      return !model || knownModels.some((preset) => preset.id === model) ? model : 'custom';
     }) as [string, string]);
     setCustomPronunciationFallbackModelIds([0, 1].map((index) => {
       const model = pronunciationFallbacks[index] || '';
-      return model && !PRESET_MODELS.some((preset) => preset.id === model) ? model : '';
+      return model && !knownModels.some((preset) => preset.id === model) ? model : '';
     }) as [string, string]);
 
     const savedPrompt = activeProfile.customTtsPrompt || '';
@@ -1309,6 +1332,59 @@ export function SmartAudioSettings() {
           <span>✨</span> Launch Guided Setup Wizard
         </button>
       </div>
+      {/* Monthly Gemini Model Auto-Update Bar */}
+      <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface-sunken p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold text-foreground">Gemini Model Updates</h3>
+            {geminiModelOffer && (geminiModelOffer.autoPromptAvailable || geminiModelOffer.upgradableProfileCount > 0) && (
+              <span className="rounded-full border border-accent-line bg-accent-wash px-2 py-0.5 text-xs font-medium text-accent">
+                {geminiModelOffer.newlyDiscoveredModelIds.length > 0
+                  ? `${geminiModelOffer.newlyDiscoveredModelIds.length} new model${geminiModelOffer.newlyDiscoveredModelIds.length === 1 ? '' : 's'}`
+                  : `${geminiModelOffer.upgradableProfileCount} upgrade${geminiModelOffer.upgradableProfileCount === 1 ? '' : 's'} available`}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-soft">
+            Auto-refreshes every 30 days · Last refreshed:{' '}
+            {geminiModelCatalog?.fetchedAt
+              ? new Date(geminiModelCatalog.fetchedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+              : 'built-in defaults'}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={isRefreshingGeminiModels}
+            onClick={async () => {
+              const result = await refreshGeminiModelsNow();
+              if (!result) {
+                toast.error('Failed to refresh Gemini models.');
+                return;
+              }
+              if (result.refreshed) {
+                const count = result.newlyDiscoveredCount ?? 0;
+                toast.success(count > 0
+                  ? `Refreshed ${result.catalog.models.length} models (${count} new).`
+                  : `Refreshed ${result.catalog.models.length} models (all up to date).`);
+              } else if (result.statusNotice?.message) {
+                toast(result.statusNotice.message);
+              }
+            }}
+            className="rounded border border-line bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent-wash disabled:opacity-50"
+          >
+            {isRefreshingGeminiModels ? 'Refreshing…' : 'Refresh Models'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsModelUpdateModalOpen(true)}
+            className="rounded bg-accent px-3 py-1.5 text-xs font-semibold text-background transition-colors hover:opacity-90"
+          >
+            Update All Generators…
+          </button>
+        </div>
+      </div>
+
       <div className="space-y-3">
         <div>
           <h3 className="text-base font-semibold">AI Processing Engine</h3>
@@ -1816,7 +1892,7 @@ export function SmartAudioSettings() {
                 value={aiModel}
                 onChange={(e) => setAiModel(e.target.value)}
               >
-                {PRESET_MODELS.map((model) => (
+                {modelOptionsWithCustom.map((model) => (
                   <option key={model.id} value={model.id}>{model.name}</option>
                 ))}
               </select>
@@ -1855,7 +1931,7 @@ export function SmartAudioSettings() {
                       })}
                     >
                       <option value="">No backup model</option>
-                      {PRESET_MODELS.map((preset) => (
+                      {modelOptionsWithCustom.map((preset) => (
                         <option key={preset.id} value={preset.id}>{preset.name}</option>
                       ))}
                     </select>
@@ -1885,7 +1961,7 @@ export function SmartAudioSettings() {
                 value={pronunciationAiModel}
                 onChange={(e) => setPronunciationAiModel(e.target.value)}
               >
-                {PRESET_MODELS.map((model) => (
+                {modelOptionsWithCustom.map((model) => (
                   <option key={model.id} value={model.id}>{model.name}</option>
                 ))}
               </select>
@@ -1924,7 +2000,7 @@ export function SmartAudioSettings() {
                       })}
                     >
                       <option value="">No backup model</option>
-                      {PRESET_MODELS.map((preset) => (
+                      {modelOptionsWithCustom.map((preset) => (
                         <option key={preset.id} value={preset.id}>{preset.name}</option>
                       ))}
                     </select>
@@ -2655,6 +2731,14 @@ export function SmartAudioSettings() {
       <BookPronunciationInspectorModal
         isOpen={isInspectorOpen}
         onClose={() => setIsInspectorOpen(false)}
+      />
+      <GeminiModelUpdateModal
+        mode="manual"
+        open={isModelUpdateModalOpen}
+        onClose={() => setIsModelUpdateModalOpen(false)}
+        onApplied={(updatedProfiles) => {
+          if (updatedProfiles.length > 0) setProfiles(updatedProfiles);
+        }}
       />
     </div>
   );

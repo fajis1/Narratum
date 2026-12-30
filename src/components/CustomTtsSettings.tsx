@@ -3,6 +3,7 @@
 
 import React, { useState, useEffect } from "react";
 import { BASE_ABBREVIATIONS, BASE_BOOKS, PRESET_PROMPTS, PRESET_MODELS } from "./constants";
+import { useGeminiModelCatalog } from "@/hooks/useGeminiModelCatalog";
 
 interface CustomTtsSettingsProps {
   bookId?: string; 
@@ -14,6 +15,7 @@ export default function CustomTtsSettings({ bookId = "default_book" }: CustomTts
   const [maskedKey, setMaskedKey] = useState<string | null>(null); // NEW: Tracks the saved key from the server
   const [prompt, setPrompt] = useState("");
   const [aiModel, setAiModel] = useState(PRESET_MODELS[0].id);
+  const { selectOptionsWithCustom: geminiModelOptionsWithCustom } = useGeminiModelCatalog();
   const [customModelId, setCustomModelId] = useState("");
   
   const [abbreviations, setAbbreviations] = useState(BASE_ABBREVIATIONS);
@@ -114,7 +116,7 @@ export default function CustomTtsSettings({ bookId = "default_book" }: CustomTts
             value={aiModel}
             onChange={(e) => setAiModel(e.target.value)}
           >
-            {PRESET_MODELS.map((model) => (
+            {geminiModelOptionsWithCustom.map((model) => (
               <option key={model.id} value={model.id}>
                 {model.name}
               </option>

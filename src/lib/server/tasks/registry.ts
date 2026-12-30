@@ -5,6 +5,8 @@ import { pruneJobEvents } from './handlers/prune-job-events';
 import { pruneTtsUsage } from './handlers/prune-tts-usage';
 import { processAudiobookQueue } from '../audiobooks/worker';
 import { processBatchRefineRecordingQueue } from '../audiobooks/batch-refine-recordings';
+import { refreshGeminiModelsTask } from './handlers/refresh-gemini-models';
+import { GEMINI_MODEL_CATALOG_REFRESH_INTERVAL_MS } from '@/lib/shared/gemini-model-catalog';
 
 /**
  * The catalog of scheduled tasks. Each key is the stable task id stored in the
@@ -49,5 +51,12 @@ export const TASK_REGISTRY: TaskRegistry = {
     defaultIntervalMs: 15 * 1000,
     maxRunMs: 12 * 60 * 60 * 1000,
     run: processBatchRefineRecordingQueue,
+  },
+  'refresh-gemini-models': {
+    name: 'Refresh Gemini model catalog',
+    description: 'Fetch available Gemini models once a month so users can update their AI generator profiles.',
+    defaultIntervalMs: GEMINI_MODEL_CATALOG_REFRESH_INTERVAL_MS,
+    maxRunMs: 2 * 60 * 1000,
+    run: refreshGeminiModelsTask,
   },
 };

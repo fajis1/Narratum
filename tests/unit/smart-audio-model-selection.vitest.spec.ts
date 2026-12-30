@@ -100,12 +100,15 @@ describe('Smart Audio model selection', () => {
   it('offers existing 3.7 users a durable upgrade-or-stay decision after login', () => {
     const route = readSource('src/app/api/tts-settings/route.ts');
     const modal = readSource('src/components/GeminiPronunciationModelUpgradeModal.tsx');
+    const updateModal = readSource('src/components/GeminiModelUpdateModal.tsx');
     const onboarding = readSource('src/contexts/OnboardingFlowContext.tsx');
 
     expect(route).toContain("body.pronunciationModelUpgradeDecision === 'upgrade'");
     expect(route).toContain("body.pronunciationModelUpgradeDecision === 'stay'");
-    expect(modal).toContain('Upgrade to 3.8');
-    expect(modal).toContain('Stay on 3.7');
+    expect(modal).toContain('<GeminiModelUpdateModal');
+    expect(updateModal).toContain('Update All Generators at Once');
+    expect(updateModal).toContain('Keep Current Models');
+    expect(updateModal).toContain('Refresh Models Now');
     expect(onboarding).toContain('<GeminiPronunciationModelUpgradeModal');
   });
 

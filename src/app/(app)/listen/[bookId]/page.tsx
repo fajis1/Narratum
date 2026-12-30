@@ -19,7 +19,8 @@ import { BatchRefineReviewModal } from "@/components/audiobooks/BatchRefineRevie
 import { PronunciationIssuesModal } from "@/components/audiobooks/PronunciationIssuesModal";
 import { AudiobookshelfModal } from "@/components/audiobooks/AudiobookshelfModal";
 import { ChapterErrorLogModal } from "@/components/audiobooks/ChapterErrorLogModal";
-import { BASE_BOOKS, PRESET_MODELS } from "@/components/constants";
+import { BASE_BOOKS } from "@/components/constants";
+import { useGeminiModelCatalog } from "@/hooks/useGeminiModelCatalog";
 import { toast } from "react-hot-toast";
 import { Button, ModalTitle, ModalFrame } from "@/components/ui";
 import { SmartAudioSettings } from "@/components/SmartAudioSettings";
@@ -98,6 +99,7 @@ export default function ListenPage({ params }: { params: Promise<{ bookId: strin
   const [batchRefineRunId, setBatchRefineRunId] = useState<string | null>(null);
   const [batchRefineRule, setBatchRefineRule] = useState('');
   const [batchRefineModel, setBatchRefineModel] = useState('gemini-2.5-flash');
+  const { selectOptions: geminiModelOptions } = useGeminiModelCatalog();
   const [batchRefineKeys, setBatchRefineKeys] = useState({ primary: '', backup: '' });
   const [batchRefineProfileName, setBatchRefineProfileName] = useState('');
   const [batchRefineProfileCategory, setBatchRefineProfileCategory] = useState('standard');
@@ -1559,7 +1561,7 @@ export default function ListenPage({ params }: { params: Promise<{ bookId: strin
                   value={batchRefineModel}
                   onChange={(e) => setBatchRefineModel(e.target.value)}
                 >
-                  {PRESET_MODELS.filter(m => m.id !== 'custom').map(m => (
+                  {geminiModelOptions.map(m => (
                     <option key={m.id} value={m.id}>{m.name}</option>
                   ))}
                 </select>

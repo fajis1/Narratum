@@ -318,15 +318,9 @@ Read 6:18.
   },
 ];
 
+import { BUILTIN_GEMINI_PRESET_MODELS } from '@/lib/shared/gemini-model-catalog';
+
 export const PRESET_MODELS = [
-  { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash (Recommended)" },
-  { id: "gemini-3.7-flash", name: "Gemini 3.7 Flash" },
-  { id: "gemini-3.6-flash", name: "Gemini 3.6 Flash" },
-  { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash Lite (Recommended Cleanup)" },
-  { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash Lite (Newer Cleanup)" },
-  { id: "gemini-3.5-flash", name: "Gemini 3.5 Flash" },
-  { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash" },
-  { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro (Most Accurate)" },
-  { id: "gemma-4-31b-it", name: "Gemma 4 31B IT (Free Tier / Open Weights)" },
-  { id: "custom", name: "Custom Model Identifier..." }
+  ...BUILTIN_GEMINI_PRESET_MODELS.map((model) => ({ id: model.id, name: model.name })),
+  { id: "custom", name: "Custom Model Identifier..." },
 ];

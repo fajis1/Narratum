@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ModalFrame } from '@/components/ui';
-import { PRESET_MODELS } from '@/components/constants';
+import { useGeminiModelCatalog } from '@/hooks/useGeminiModelCatalog';
 import {
   DEFAULT_CLEANUP_AI_MODEL,
   DEFAULT_PRONUNCIATION_AI_MODEL,
@@ -39,6 +39,7 @@ export function SmartAudioWizardModal({
   const [globalOption, setGlobalOption] = useState<'use_global' | 'import_global' | 'disabled'>('use_global');
   const [expandedPromptRule, setExpandedPromptRule] = useState<number | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const { selectOptions: geminiModelOptions } = useGeminiModelCatalog({ enabled: isOpen });
 
   const PROMPT_RULE_EXPLANATIONS = [
     {
@@ -191,7 +192,7 @@ export function SmartAudioWizardModal({
                       onChange={(e) => setCleanupModel(e.target.value)}
                       className="w-full p-2.5 border rounded-lg bg-white dark:bg-gray-900 border-gray-300 dark:border-gray-700 text-gray-900 dark:text-gray-100 font-medium text-sm shadow-sm"
                     >
-                      {PRESET_MODELS.filter((model) => model.id !== 'custom').map((model) => (
+                      {geminiModelOptions.map((model) => (
                         <option key={model.id} value={model.id}>{model.name}</option>
                       ))}
                     </select>
@@ -209,7 +210,7 @@ export function SmartAudioWizardModal({
                       onChange={(e) => setPronunciationModel(e.target.value)}
                       className="w-full p-2.5 border rounded-lg bg-white dark:bg-gray-900 border-gray-300 dark:border-gray-700 text-gray-900 dark:text-gray-100 font-medium text-sm shadow-sm"
                     >
-                      {PRESET_MODELS.filter((model) => model.id !== 'custom').map((model) => (
+                      {geminiModelOptions.map((model) => (
                         <option key={model.id} value={model.id}>{model.name}</option>
                       ))}
                     </select>
