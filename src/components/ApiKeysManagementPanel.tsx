@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Button, Input, Select, Card } from '@/components/ui';
 import { KeyIcon } from '@/components/icons/Icons';
 import { McpSetupCommands } from '@/components/McpSetupCommands';
+import { McpSetupModal } from '@/components/McpSetupModal';
 import toast from 'react-hot-toast';
 
 interface ApiKeyItem {
@@ -22,6 +23,7 @@ export function ApiKeysManagementPanel() {
   const [expirationDays, setExpirationDays] = useState<number>(0);
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
+  const [isMcpModalOpen, setIsMcpModalOpen] = useState(false);
 
   const fetchKeys = useCallback(async () => {
     try {
@@ -65,6 +67,7 @@ export function ApiKeysManagementPanel() {
       }
 
       setNewlyCreatedKey(data.apiKey.rawKey);
+      setIsMcpModalOpen(true);
       setKeyName('');
       toast.success('API key created successfully!');
       void fetchKeys();
@@ -97,14 +100,25 @@ export function ApiKeysManagementPanel() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h3 className="text-lg font-medium text-foreground flex items-center gap-2">
-          <KeyIcon className="w-5 h-5 text-accent" />
-          API & Automation Keys
-        </h3>
-        <p className="text-xs text-soft mt-1">
-          Generate Bearer tokens to connect Codex or Antigravity via MCP, or to upload documents headlessly from automated scripts (Logos export pipelines, cURL, Python).
-        </p>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h3 className="text-lg font-medium text-foreground flex items-center gap-2">
+            <KeyIcon className="w-5 h-5 text-accent" />
+            API & Automation Keys
+          </h3>
+          <p className="text-xs text-soft mt-1">
+            Generate Bearer tokens to connect Codex or Antigravity via MCP, or to upload documents headlessly from automated scripts (Logos export pipelines, cURL, Python).
+          </p>
+        </div>
+        <Button
+          type="button"
+          size="xs"
+          variant="secondary"
+          onClick={() => setIsMcpModalOpen(true)}
+          className="shrink-0"
+        >
+          MCP Setup Guide
+        </Button>
       </div>
 
       {/* Creation Modal / Callout for Newly Created Key */}
@@ -213,6 +227,13 @@ export function ApiKeysManagementPanel() {
       </div>
 
       <McpSetupCommands apiKey={newlyCreatedKey} defaultOpen={Boolean(newlyCreatedKey)} />
+
+      <McpSetupModal
+        mode="manual"
+        open={isMcpModalOpen}
+        initialApiKey={newlyCreatedKey}
+        onClose={() => setIsMcpModalOpen(false)}
+      />
 
       <div className="p-3 rounded-lg border border-line bg-surface text-xs text-soft space-y-1">
         <p className="font-semibold text-foreground">💡 How to use with cURL:</p>

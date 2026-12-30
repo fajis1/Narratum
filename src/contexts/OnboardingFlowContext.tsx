@@ -6,6 +6,7 @@ import { DexieMigrationModal } from '@/components/documents/DexieMigrationModal'
 import { PrivacyModal } from '@/components/PrivacyModal';
 import { DictionaryUpdateModal } from '@/components/DictionaryUpdateModal';
 import { GeminiPronunciationModelUpgradeModal } from '@/components/GeminiPronunciationModelUpgradeModal';
+import { McpSetupModal } from '@/components/McpSetupModal';
 import { useAuthSession } from '@/hooks/useAuthSession';
 import { useRuntimeConfig } from '@/contexts/RuntimeConfigContext';
 import { getAllEpubDocuments, getAllHtmlDocuments, getAllPdfDocuments, getAppConfig, setFirstVisit } from '@/lib/client/dexie';
@@ -123,6 +124,7 @@ export function OnboardingFlowProvider({ children }: { children: ReactNode }) {
   });
   const [changelogOpenSignal, setChangelogOpenSignal] = useState(0);
   const [hasResolvedModelUpgrade, setHasResolvedModelUpgrade] = useState(false);
+  const [hasResolvedMcpSetup, setHasResolvedMcpSetup] = useState(false);
 
   const pendingChangelogOpenRef = useRef(false);
   const claimDismissedUsersRef = useRef<Set<string>>(new Set());
@@ -236,9 +238,14 @@ export function OnboardingFlowProvider({ children }: { children: ReactNode }) {
     setHasResolvedModelUpgrade(true);
   }, []);
 
+  const handleMcpSetupResolved = useCallback(() => {
+    setHasResolvedMcpSetup(true);
+  }, []);
+
   useEffect(() => {
     setHasResolvedBlockingFlow(false);
     setHasResolvedModelUpgrade(false);
+    setHasResolvedMcpSetup(false);
     void runFlow();
   }, [isAnonymous, runFlow, userId]);
 
@@ -269,6 +276,8 @@ export function OnboardingFlowProvider({ children }: { children: ReactNode }) {
     });
   }, [isSessionPending, runFlow, runtimeConfig.appVersion, userId]);
 
+  const shouldCheckMcpSetup = Boolean(userId) && !isAnonymous;
+
   const contextValue = useMemo<OnboardingFlowContextValue>(() => ({
     changelogOpenSignal,
   }), [changelogOpenSignal]);
@@ -298,7 +307,13 @@ export function OnboardingFlowProvider({ children }: { children: ReactNode }) {
           onResolved={handleModelUpgradeResolved}
         />
       ) : null}
-      {hasResolvedBlockingFlow && activeBlockingModal === null && hasResolvedModelUpgrade ? (
+      {hasResolvedBlockingFlow && activeBlockingModal === null && hasResolvedModelUpgrade && shouldCheckMcpSetup && !hasResolvedMcpSetup ? (
+        <McpSetupModal
+          mode="auto"
+          onResolved={handleMcpSetupResolved}
+        />
+      ) : null}
+      {hasResolvedBlockingFlow && activeBlockingModal === null && hasResolvedModelUpgrade && (!shouldCheckMcpSetup || hasResolvedMcpSetup) ? (
         <DictionaryUpdateModal />
       ) : null}
     </OnboardingFlowContext.Provider>

@@ -9,20 +9,28 @@ export function McpSetupCommands({
   endpointUrl,
   bridgeUrl,
   defaultOpen = false,
+  alwaysExpanded = false,
 }: {
   apiKey?: string | null;
   endpointUrl?: string;
   bridgeUrl?: string;
   defaultOpen?: boolean;
+  alwaysExpanded?: boolean;
 }) {
   const [origin, setOrigin] = useState('https://your-narratum-domain.com');
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(defaultOpen || alwaysExpanded);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location?.origin) {
       setOrigin(window.location.origin);
     }
   }, []);
+
+  useEffect(() => {
+    if (defaultOpen || alwaysExpanded) {
+      setOpen(true);
+    }
+  }, [defaultOpen, alwaysExpanded]);
 
   const resolvedEndpoint = endpointUrl || `${origin}/api/v1/mcp`;
   const resolvedBridge = bridgeUrl || `${origin}/api/v1/mcp/bridge.mjs`;
@@ -40,15 +48,17 @@ export function McpSetupCommands({
 
   return (
     <div className="rounded border border-line bg-surface-sunken p-3 space-y-2 text-xs">
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full items-center justify-between font-semibold text-left"
-      >
-        <span>Connect Codex or Antigravity via MCP</span>
-        <span className="text-soft">{open ? 'Hide' : 'Show commands'}</span>
-      </button>
-      {open && (
+      {!alwaysExpanded && (
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          className="flex w-full items-center justify-between font-semibold text-left"
+        >
+          <span>Connect Codex or Antigravity via MCP</span>
+          <span className="text-soft">{open ? 'Hide' : 'Show commands'}</span>
+        </button>
+      )}
+      {(alwaysExpanded || open) && (
         <div className="space-y-3 pt-1">
           <div className="space-y-1">
             <div className="flex items-center justify-between">

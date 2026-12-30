@@ -30,6 +30,7 @@ import {
   type DramaGeminiTtsProfileSettings,
 } from '@/lib/shared/drama-profile-settings';
 import { McpSetupCommands } from '@/components/McpSetupCommands';
+import { McpSetupModal } from '@/components/McpSetupModal';
 
 function mapFallbackChainToControls(
   chain: readonly string[],
@@ -235,6 +236,7 @@ export function SmartAudioSettings() {
   const [isInspectorOpen, setIsInspectorOpen] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [isModelUpdateModalOpen, setIsModelUpdateModalOpen] = useState(false);
+  const [isMcpSetupModalOpen, setIsMcpSetupModalOpen] = useState(false);
   const {
     selectOptionsWithCustom: modelOptionsWithCustom,
     catalog: geminiModelCatalog,
@@ -1877,6 +1879,13 @@ export function SmartAudioSettings() {
               >
                 {mcpTesting ? 'Waiting for Agent...' : 'Test MCP Connection'}
               </button>
+              <button
+                type="button"
+                onClick={() => setIsMcpSetupModalOpen(true)}
+                className="rounded border border-line bg-surface px-3 py-1 hover:bg-surface-sunken"
+              >
+                MCP Setup Guide
+              </button>
               <span className="text-soft">
                 Pending tasks: {mcpStatus?.taskCounts?.pending ?? 0} · Claimed: {mcpStatus?.taskCounts?.claimed ?? 0}
               </span>
@@ -2803,6 +2812,13 @@ export function SmartAudioSettings() {
         onApplied={(updatedProfiles) => {
           if (updatedProfiles.length > 0) setProfiles(updatedProfiles);
         }}
+      />
+      <McpSetupModal
+        mode="manual"
+        open={isMcpSetupModalOpen}
+        endpointUrl={mcpStatus?.endpointUrl}
+        bridgeUrl={mcpStatus?.bridgeUrl}
+        onClose={() => setIsMcpSetupModalOpen(false)}
       />
     </div>
   );

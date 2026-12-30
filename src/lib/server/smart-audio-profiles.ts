@@ -1039,3 +1039,85 @@ export async function updateSmartAudioProfilePronunciations(
     return false;
   }
 }
+
+export const MCP_SETUP_PROMPT_VERSION = 1;
+
+export interface McpSetupPromptState {
+  dismissedAt: number | null;
+  version: number | null;
+}
+
+export function readMcpSetupPromptState(
+  data: Record<string, unknown>,
+): McpSetupPromptState {
+  const raw = data.mcpSetupPrompt;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { dismissedAt: null, version: null };
+  }
+  const record = raw as Record<string, unknown>;
+  const dismissedAt = typeof record.dismissedAt === 'number' && Number.isFinite(record.dismissedAt)
+    ? record.dismissedAt
+    : null;
+  const version = typeof record.version === 'number' && Number.isFinite(record.version)
+    ? record.version
+    : null;
+  return { dismissedAt, version };
+}
+
+export function applyMcpSetupPromptDismissToData(
+  data: Record<string, unknown>,
+  now = Date.now(),
+): McpSetupPromptState {
+  const state: McpSetupPromptState = {
+    dismissedAt: now,
+    version: MCP_SETUP_PROMPT_VERSION,
+  };
+  data.mcpSetupPrompt = state;
+  return state;
+}
+
+export async function readMcpSetupPromptStateForUser(
+  userId: string | null,
+): Promise<McpSetupPromptState> {
+  if (!userId) return { dismissedAt: null, version: null };
+  const rows = await db.select({ dataJson: userPreferences.dataJson })
+    .from(userPreferences)
+    .where(eq(userPreferences.userId, userId))
+    .limit(1);
+  return readMcpSetupPromptState(
+    rows.length > 0 ? parseDataJson(rows[0].dataJson) : {},
+  );
+}
+
+export async function saveMcpSetupPromptDismissedForUser(
+  userId: string | null,
+  now = Date.now(),
+): Promise<McpSetupPromptState> {
+  if (!userId) throw new Error('A signed-in user is required to update MCP setup prompt state.');
+  const mutate = (rows: Array<{ dataJson: unknown }>) => {
+    const data = rows.length > 0 ? parseDataJson(rows[0].dataJson) : {};
+    const state = applyMcpSetupPromptDismissToData(data, now);
+    return { data, state };
+  };
+
+  if (process.env.POSTGRES_URL) {
+    return db.transaction(async (tx: typeof db) => {
+      await lockSmartAudioProfilesRow(tx, userId);
+      const rows = await tx.select({ dataJson: userPreferences.dataJson })
+        .from(userPreferences).where(eq(userPreferences.userId, userId)).limit(1);
+      const { data, state } = mutate(rows);
+      await tx.insert(userPreferences).values({ userId, dataJson: serializeDataJson(data) })
+        .onConflictDoUpdate({ target: [userPreferences.userId], set: { dataJson: serializeDataJson(data) } });
+      return state;
+    });
+  }
+
+  return db.transaction((tx: typeof db) => {
+    const rows = tx.select({ dataJson: userPreferences.dataJson })
+      .from(userPreferences).where(eq(userPreferences.userId, userId)).limit(1).all();
+    const { data, state } = mutate(rows);
+    tx.insert(userPreferences).values({ userId, dataJson: serializeDataJson(data) })
+      .onConflictDoUpdate({ target: [userPreferences.userId], set: { dataJson: serializeDataJson(data) } }).run();
+    return state;
+  });
+}
