@@ -261,7 +261,7 @@ export function DocumentSettings({ isOpen, setIsOpen, epub, html, language, dete
               <div className="flex flex-col items-end gap-1">
                 <span className="flex items-center gap-1 text-muted">
                   <SparkleIcon className="h-3 w-3 text-accent" />
-                  <span className="text-xs">PP-DocLayout-V3</span>
+                  <span className="text-xs">PP-DocLayout-V4</span>
                 </span>
                 <span className="flex items-center gap-1 text-xs text-muted">
                   <span>{pdf.parseStatus ?? 'pending'}</span>

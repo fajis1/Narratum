@@ -1,31 +1,21 @@
 {
-  "name": "pp-doclayoutv3",
-  "version": "Bei0001/PP-DocLayoutV3-ONNX@ff677269004f03007705f3e7f1bc8d0f4546d299",
+  "name": "pp-doclayoutv4",
+  "version": "PaddlePaddle/PP-DocLayoutV4_onnx@beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c",
   "files": [
     {
-      "path": "model.onnx",
-      "sha256": "c0721928ff08741bb208ebed539c77170db5234a68cb7e546e6cc9bc172a695b",
-      "size": 5088167
+      "path": "inference.onnx",
+      "sha256": "47e158c877ba082674a00463e01a52aa84917f3ba5a2c77731688c85eb4b6e75",
+      "size": 136832715
     },
     {
-      "path": "model.onnx.data",
-      "sha256": "34df3e4b79d7bbbf82abce1b4f3cde3d540fa57ad42ec8905c352b97c408d437",
-      "size": 136774480
-    },
-    {
-      "path": "config.json",
-      "sha256": "3cf834b91d23a756b1519bce4db42c09e852f3e35c35092dd5a3e253a50c071a",
-      "size": 2460
-    },
-    {
-      "path": "preprocessor_config.json",
-      "sha256": "519fe0187a43a1ca429e3ad8317bab8700f0d5e8fb3a6e3a0a413ffac078ba42",
-      "size": 575
+      "path": "inference.yml",
+      "sha256": "12073ce49d0f7c96fc5ad5ebda2098267913b6b4a21fe453a9085765034ee408",
+      "size": 1482
     },
     {
       "path": "LICENSE.txt",
-      "sha256": "578a6ba6f86b0692a8f719843f575a3eebf4705768ac5c37d149f441208f601f",
-      "size": 195
+      "sha256": "dd4f0e118e03c953cab32ea1f91d39d82b69c31f029805b9935f922446e1f3d8",
+      "size": 200
     }
   ]
 }

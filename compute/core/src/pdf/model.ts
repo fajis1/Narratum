@@ -5,17 +5,15 @@ import { readFileSync } from 'fs';
 import { access, mkdir, rename, writeFile, readFile, unlink, copyFile } from 'fs/promises';
 import { DOCSTORE_DIR } from '../platform/docstore';
 
-const PDF_LAYOUT_MODEL_REVISION = 'ff677269004f03007705f3e7f1bc8d0f4546d299';
-const DEFAULT_MODEL_BASE_URL = `https://huggingface.co/Bei0001/PP-DocLayoutV3-ONNX/resolve/${PDF_LAYOUT_MODEL_REVISION}`;
+const PDF_LAYOUT_MODEL_REVISION = 'beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c';
+const DEFAULT_MODEL_BASE_URL = `https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/resolve/${PDF_LAYOUT_MODEL_REVISION}`;
 const PDF_LAYOUT_MODEL_BASE_URL_ENV = 'PDF_LAYOUT_MODEL_BASE_URL';
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const MODEL_DIR = path.join(DOCSTORE_DIR, 'model');
 const MANIFEST_PATH = path.join(MODULE_DIR, 'assets', 'manifest.json');
-export const MODEL_PATH = path.join(MODEL_DIR, 'PP-DocLayoutV3.onnx');
-export const MODEL_DATA_PATH = path.join(MODEL_DIR, 'PP-DocLayoutV3.onnx.data');
-export const MODEL_CONFIG_PATH = path.join(MODEL_DIR, 'pp-doclayoutv3.config.json');
-export const MODEL_PREPROCESSOR_PATH = path.join(MODEL_DIR, 'pp-doclayoutv3.preprocessor_config.json');
-const LICENSE_PATH = path.join(MODEL_DIR, 'pp-doclayoutv3.LICENSE.txt');
+export const MODEL_PATH = path.join(MODEL_DIR, 'PP-DocLayoutV4.onnx');
+export const MODEL_CONFIG_PATH = path.join(MODEL_DIR, 'pp-doclayoutv4.inference.yml');
+const LICENSE_PATH = path.join(MODEL_DIR, 'pp-doclayoutv4.LICENSE.txt');
 const STATIC_LICENSE_PATH = path.join(MODULE_DIR, 'assets', 'LICENSE.txt');
 
 type ManifestEntry = {
@@ -82,14 +80,10 @@ async function ensureLicense(): Promise<void> {
 async function ensureModelInternal(): Promise<string> {
   try {
     await access(MODEL_PATH);
-    await access(MODEL_DATA_PATH);
     await access(MODEL_CONFIG_PATH);
-    await access(MODEL_PREPROCESSOR_PATH);
     if (
-      await verifyFile(MODEL_PATH, 'model.onnx')
-      && await verifyFile(MODEL_DATA_PATH, 'model.onnx.data')
-      && await verifyFile(MODEL_CONFIG_PATH, 'config.json')
-      && await verifyFile(MODEL_PREPROCESSOR_PATH, 'preprocessor_config.json')
+      await verifyFile(MODEL_PATH, 'inference.onnx')
+      && await verifyFile(MODEL_CONFIG_PATH, 'inference.yml')
     ) {
       await ensureLicense();
       return MODEL_PATH;
@@ -100,41 +94,25 @@ async function ensureModelInternal(): Promise<string> {
 
   await mkdir(MODEL_DIR, { recursive: true });
   const modelTmpPath = `${MODEL_PATH}.tmp`;
-  const modelDataTmpPath = `${MODEL_DATA_PATH}.tmp`;
   const configTmpPath = `${MODEL_CONFIG_PATH}.tmp`;
-  const preprocessorTmpPath = `${MODEL_PREPROCESSOR_PATH}.tmp`;
   const modelBaseUrl = process.env[PDF_LAYOUT_MODEL_BASE_URL_ENV]?.trim()
     || DEFAULT_MODEL_BASE_URL;
-  const modelUrl = joinModelUrl(modelBaseUrl, 'PP-DocLayoutV3.onnx');
-  const modelDataUrl = joinModelUrl(modelBaseUrl, 'PP-DocLayoutV3.onnx.data');
-  const configUrl = joinModelUrl(modelBaseUrl, 'config.json');
-  const preprocessorUrl = joinModelUrl(modelBaseUrl, 'preprocessor_config.json');
+  const modelUrl = joinModelUrl(modelBaseUrl, 'inference.onnx');
+  const configUrl = joinModelUrl(modelBaseUrl, 'inference.yml');
 
   await downloadToFile(modelUrl, modelTmpPath);
-  if (!(await verifyFile(modelTmpPath, 'model.onnx'))) {
+  if (!(await verifyFile(modelTmpPath, 'inference.onnx'))) {
     await unlink(modelTmpPath).catch(() => undefined);
     throw new Error('PDF layout model checksum verification failed');
   }
-  await downloadToFile(modelDataUrl, modelDataTmpPath);
-  if (!(await verifyFile(modelDataTmpPath, 'model.onnx.data'))) {
-    await unlink(modelDataTmpPath).catch(() => undefined);
-    throw new Error('PDF layout model external data checksum verification failed');
-  }
   await downloadToFile(configUrl, configTmpPath);
-  if (!(await verifyFile(configTmpPath, 'config.json'))) {
+  if (!(await verifyFile(configTmpPath, 'inference.yml'))) {
     await unlink(configTmpPath).catch(() => undefined);
     throw new Error('PDF layout model config checksum verification failed');
   }
-  await downloadToFile(preprocessorUrl, preprocessorTmpPath);
-  if (!(await verifyFile(preprocessorTmpPath, 'preprocessor_config.json'))) {
-    await unlink(preprocessorTmpPath).catch(() => undefined);
-    throw new Error('PDF layout model preprocessor checksum verification failed');
-  }
 
   await rename(modelTmpPath, MODEL_PATH);
-  await rename(modelDataTmpPath, MODEL_DATA_PATH);
   await rename(configTmpPath, MODEL_CONFIG_PATH);
-  await rename(preprocessorTmpPath, MODEL_PREPROCESSOR_PATH);
   await ensureLicense();
   return MODEL_PATH;
 }

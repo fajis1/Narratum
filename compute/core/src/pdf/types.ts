@@ -8,8 +8,17 @@ export interface PdfTextItem {
   height: number;
 }
 
+export type LayoutQuad = [
+  [number, number],
+  [number, number],
+  [number, number],
+  [number, number],
+];
+
 export interface LayoutRegion {
   bbox: [number, number, number, number];
+  quad?: LayoutQuad;
   label: ParsedPdfBlockKind;
   confidence?: number;
+  readingOrder?: number;
 }

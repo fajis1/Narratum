@@ -100,7 +100,7 @@ Notes:
 
 ## NVIDIA GPU worker
 
-OpenReader's Linux x64 GPU worker pins `onnxruntime-node` 1.18.0, its CUDA 11 provider, NVIDIA CUDA 11.8.0 with cuDNN 8.9.6, and PP-DocLayoutV3 revision `ff677269004f03007705f3e7f1bc8d0f4546d299`. The ONNX Runtime provider contains `sm_60` device code, so this is the pinned stack for the Pascal-generation Tesla P100. The ordinary worker image remains CPU-only.
+OpenReader's Linux x64 GPU worker pins `onnxruntime-node` 1.18.0, its CUDA 11 provider, NVIDIA CUDA 11.8.0 with cuDNN 8.9.6, and PP-DocLayoutV4 revision `beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c`. The ONNX Runtime provider contains `sm_60` device code, so this is the pinned stack for the Pascal-generation Tesla P100. The ordinary worker image remains CPU-only.
 
 Build and run the GPU compose override:
 
@@ -111,7 +111,7 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
 
 To use a published image instead, set `COMPUTE_WORKER_CUDA_IMAGE` to your registry path and omit `--build`.
 
-The override requires CUDA for PP-DocLayoutV3, keeps Whisper on CPU, limits OpenReader to one compute job at a time, and releases ONNX sessions after each job so idle OpenReader workers do not continue holding model VRAM. A missing or incompatible CUDA provider therefore fails at session initialization instead of silently using CPU. `GET /health/ready` reports the configured providers.
+The override requires CUDA for PP-DocLayoutV4, keeps Whisper on CPU, limits OpenReader to one compute job at a time, and releases ONNX sessions after each job so idle OpenReader workers do not continue holding model VRAM. A missing or incompatible CUDA provider therefore fails at session initialization instead of silently using CPU. `GET /health/ready` reports the configured providers.
 
 Provider mode `cuda` means CUDA is required and never falls back. Use `auto` with `COMPUTE_CUDA_ALLOW_CPU_FALLBACK=true` only when intentional CPU fallback is preferable.
 

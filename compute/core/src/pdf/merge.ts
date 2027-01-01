@@ -1,4 +1,5 @@
 import type { LayoutRegion, PdfTextItem } from './types';
+import { pointInQuad } from './v4-postprocess';
 
 const NON_TEXT_REGION_LABELS = new Set<LayoutRegion['label']>(['chart', 'image', 'table', 'seal']);
 const TEXT_ASSIGNABLE_LABELS = new Set<LayoutRegion['label']>([
@@ -30,7 +31,13 @@ function centroid(item: PdfTextItem): { x: number; y: number } {
 
 function contains(region: LayoutRegion, item: PdfTextItem): boolean {
   const c = centroid(item);
-  return c.x >= region.bbox[0] && c.x <= region.bbox[2] && c.y >= region.bbox[1] && c.y <= region.bbox[3];
+  if (c.x < region.bbox[0] || c.x > region.bbox[2] || c.y < region.bbox[1] || c.y > region.bbox[3]) {
+    return false;
+  }
+  if (region.quad) {
+    return pointInQuad(c.x, c.y, region.quad);
+  }
+  return true;
 }
 
 function sortReadingOrder(items: PdfTextItem[]): PdfTextItem[] {
@@ -172,6 +179,17 @@ export function mergeTextWithRegions(regions: LayoutRegion[], textItems: PdfText
   }
 
   out.sort((a, b) => {
+    const aOrder = a.region.readingOrder;
+    const bOrder = b.region.readingOrder;
+    if (
+      typeof aOrder === 'number'
+      && typeof bOrder === 'number'
+      && Number.isFinite(aOrder)
+      && Number.isFinite(bOrder)
+      && aOrder !== bOrder
+    ) {
+      return aOrder - bOrder;
+    }
     if (a.sourceOrder !== b.sourceOrder) return a.sourceOrder - b.sourceOrder;
     const ay = a.region.bbox[1];
     const by = b.region.bbox[1];

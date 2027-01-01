@@ -202,7 +202,7 @@ services:
     gpus: all
 ```
 
-The CUDA image defaults PP-DocLayoutV3 to `auto`, limits compute concurrency to
+The CUDA image defaults PP-DocLayoutV4 to `auto`, limits compute concurrency to
 one, releases ONNX sessions after each job, and keeps Whisper on CPU. Set
 `PDF_LAYOUT_ONNX_EXECUTION_PROVIDER=cuda` when CUDA must be required and
 failures must be reported instead of retried on CPU.
